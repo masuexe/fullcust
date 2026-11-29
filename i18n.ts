@@ -647,9 +647,9 @@ export const translations = {
         zh: "全收集存档模板致谢：",
     },
     saveCreditBody: {
-        en: "100% completed save templates courtesy of ore4545 and the Tango (N1GP) project.",
-        ja: "全収集セーブデータテンプレートは ore4545 氏 および Tango (N1GP) プロジェクトより提供されています。",
-        zh: "全收集存档模板由 ore4545 与 Tango (N1GP) 项目制作提供，特此致谢！",
+        en: "100% completed save templates courtesy of ore4545 and the Trill (HikariCalyx) project.",
+        ja: "全収集セーブデータテンプレートは ore4545 氏 および Trill (HikariCalyx) プロジェクトより提供されています。",
+        zh: "全收集存档模板由 ore4545 与 Trill (HikariCalyx) 项目制作提供，特此致谢！",
     },
     modCardRegionNotice: {
         en: "Note: Mod Cards (改造カード) were an e-Reader feature on Japanese cartridges. For English ROMs, use an e-Reader patch or play with Japanese ROMs.",

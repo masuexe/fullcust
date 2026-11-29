@@ -3892,12 +3892,12 @@ function App() {
                                 </a>{" "}
                                 &amp;{" "}
                                 <a
-                                    href="https://github.com/tangobattle/tango"
+                                    href="https://github.com/HCTOrganization/trill"
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     className="text-decoration-none fw-semibold"
                                 >
-                                    Tango (N1GP)
+                                    Trill (HikariCalyx)
                                 </a>
                             </span>
                         </div>

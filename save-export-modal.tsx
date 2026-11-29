@@ -187,7 +187,7 @@ export function SaveExportModal({
                             </div>
                         ) : null}
 
-                        {/* Credits to ore4545 and Tango */}
+                        {/* Credits to ore4545 and Trill */}
                         <div className="card bg-body-tertiary border p-3 mb-3">
                             <div className="d-flex align-items-center mb-1">
                                 <span className="me-2 text-warning fs-5">⭐</span>
@@ -207,13 +207,13 @@ export function SaveExportModal({
                                     <span>ore4545 (GitHub)</span>
                                 </a>
                                 <a
-                                    href="https://github.com/tangobattle/tango"
+                                    href="https://github.com/HCTOrganization/trill"
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     className="btn btn-sm btn-outline-secondary d-flex align-items-center gap-1"
                                 >
                                     <span>⚔️</span>
-                                    <span>Tango (N1GP)</span>
+                                    <span>Trill (HikariCalyx)</span>
                                 </a>
                             </div>
                         </div>
