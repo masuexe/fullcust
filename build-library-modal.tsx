@@ -1,4 +1,6 @@
 import React from "react";
+import { parseSaitoTactic, readSaitoTactic, saitoGame, type SaitoTactic } from "./saito-tactic";
+import { findGame, loadGame } from "./games";
 import type { Data } from "./game-data";
 import type { Problem } from "./problem";
 import type { Solution } from "./solver";
@@ -12,7 +14,7 @@ import {
     downloadBuildAsJson,
     copyBuildToClipboard,
     getSavedBuilds,
-    parseBuildJson,
+    parseBuildData,
     problemToBuildData,
     saveBuildToStorage,
 } from "./build-data";
@@ -23,7 +25,8 @@ export interface BuildLibraryModalProps {
     data: Data;
     problem: Problem;
     solution?: Solution;
-    onLoadProblem: (problem: Problem) => void;
+    saitoSource?: SaitoTactic;
+    onLoadProblem: (problem: Problem, source?: SaitoTactic, solution?: Solution, targetData?: Data) => void;
     lang: Lang;
 }
 
@@ -34,6 +37,7 @@ export function BuildLibraryModal({
     problem,
     solution,
     onLoadProblem,
+    saitoSource,
     lang,
 }: BuildLibraryModalProps) {
     const [activeTab, setActiveTab] = React.useState<"presets" | "saved" | "importExport">("presets");
@@ -82,7 +86,7 @@ export function BuildLibraryModal({
     const handleSaveCurrentBuild = () => {
         const name = saveName.trim() || `Build (${data.gameId.toUpperCase()})`;
         const newBuild = problemToBuildData(problem, data, name, solution);
-        saveBuildToStorage(newBuild);
+        saveBuildToStorage({ ...newBuild, saitoSource });
         setSavedBuilds(getSavedBuilds());
         setSaveSuccessMsg(t("buildSaved", lang));
         setTimeout(() => setSaveSuccessMsg(null), 3000);
@@ -106,8 +110,9 @@ export function BuildLibraryModal({
     const handleLoadSavedBuild = (build: FullCustBuild) => {
         if (build.gameId === data.gameId) {
             try {
-                const { problem: loadedProblem } = buildDataToProblem(build, data);
-                onLoadProblem(loadedProblem);
+                const loaded = buildDataToProblem(build, data);
+                const source = build.saitoSource && parseSaitoTactic(build.saitoSource, lang);
+                onLoadProblem(loaded.problem, source, source && loaded.solution);
                 onClose();
             } catch (err: any) {
                 setImportError(err.message);
@@ -134,11 +139,21 @@ export function BuildLibraryModal({
         downloadBuildAsJson(b);
     };
 
-    const handleExecuteImport = (rawText: string) => {
+    const handleExecuteImport = async (rawText: string) => {
         setImportError(null);
         setImportSuccess(null);
         try {
-            const parsed = parseBuildJson(rawText);
+            const input = JSON.parse(rawText);
+            if (input?.format !== undefined || input?.game_id !== undefined) {
+                const source = parseSaitoTactic(input, lang);
+                const game = saitoGame(source);
+                const target = game === data.gameId ? data : await loadGame(findGame(game)!);
+                const loaded = readSaitoTactic(source, target, lang);
+                onLoadProblem(loaded.problem, source, loaded.solution, target);
+                onClose();
+                return;
+            }
+            const parsed = parseBuildData(input);
             if (parsed.gameId === data.gameId) {
                 const { problem: loadedProblem } = buildDataToProblem(parsed, data);
                 onLoadProblem(loadedProblem);
@@ -162,6 +177,7 @@ export function BuildLibraryModal({
     const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         if (!file) return;
+        e.target.value = "";
         const reader = new FileReader();
         reader.onload = (event) => {
             const content = event.target?.result as string;
@@ -364,7 +380,7 @@ export function BuildLibraryModal({
                                                             <button
                                                                 type="button"
                                                                 className="btn btn-sm btn-outline-secondary"
-                                                                onClick={() => downloadBuildAsJson(build)}
+                                                                onClick={() => downloadBuildAsJson({ ...build, saitoSource: undefined })}
                                                                 title={t("exportJson", lang)}
                                                             >
                                                                 📥
@@ -458,9 +474,10 @@ export function BuildLibraryModal({
                                         <input
                                             type="file"
                                             className="form-control form-control-sm"
-                                            accept=".json,.fullcust.json"
+                                            accept=".json,.fullcust.json,.saitotactic"
                                             onChange={handleFileUpload}
                                         />
+                                        <div className="form-text">{t("saitoPreserve", lang)}</div>
                                     </div>
 
                                     {/* Textarea */}

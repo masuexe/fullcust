@@ -1,11 +1,12 @@
 import type { Data } from "./game-data";
-import type { Problem } from "./problem";
-import type { Placement, Solution } from "./solver";
+import { makeGridSettings, type Problem } from "./problem";
+import type { SaitoTactic } from "./saito-tactic";
+import { isSolutionGeometryValid, type Solution } from "./solver";
 
 export interface BuildRequirement {
     id: number;
     color: string;
-    compress: boolean;
+    compress: boolean | null;
     onCommandLine?: boolean | null;
     maxBugLevel?: number;
     minBugLevel?: number;
@@ -21,6 +22,8 @@ export interface BuildPlacement {
 
 export interface FullCustBuild {
     version: 1;
+    // Local library only. Shared Fullcust files and URLs omit the original folder.
+    saitoSource?: SaitoTactic;
     id: string; // unique UUID or slug
     name: string;
     gameId: "bn3" | "bn4" | "bn5" | "bn6";
@@ -61,7 +64,7 @@ export function problemToBuildData(
         return {
             id: meta.id,
             color: data.colors[part.color] || "",
-            compress: req.constraint.compressed === true,
+            compress: req.constraint.compressed,
             onCommandLine: req.constraint.onCommandLine,
             maxBugLevel: req.constraint.maxBugLevel === Infinity ? undefined : req.constraint.maxBugLevel,
             minBugLevel: req.constraint.minBugLevel > 0 ? req.constraint.minBugLevel : undefined,
@@ -160,6 +163,11 @@ export function buildDataToProblem(
             },
             compressed: p.compressed,
         }));
+        // Older local builds could store "Any" as false next to a compressed placement.
+        if (build.saitoSource && !isSolutionGeometryValid(data.parts, requirements, solution,
+            makeGridSettings(data, problem), spinnableColors)) {
+            solution = undefined;
+        }
     }
 
     return { problem, solution };
@@ -201,6 +209,10 @@ export function parseBuildJson(jsonStr: string): FullCustBuild {
         throw new Error("Invalid JSON format");
     }
 
+    return parseBuildData(obj);
+}
+
+export function parseBuildData(obj: unknown): FullCustBuild {
     if (!obj || typeof obj !== "object") {
         throw new Error("Build data must be an object");
     }
@@ -216,7 +228,8 @@ export function parseBuildJson(jsonStr: string): FullCustBuild {
         throw new Error("Invalid or missing requirements list");
     }
 
-    return obj as FullCustBuild;
+    const { saitoSource: _localOnly, ...build } = obj as FullCustBuild;
+    return build;
 }
 
 // LocalStorage Persistence Keys

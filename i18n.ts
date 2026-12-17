@@ -587,9 +587,9 @@ export const translations = {
         zh: "导入构筑",
     },
     uploadFile: {
-        en: "Upload File (.json)",
-        ja: "ファイル選択 (.json)",
-        zh: "上传文件 (.json)",
+        en: "Upload File (.json / .saitotactic)",
+        ja: "ファイル選択 (.json / .saitotactic)",
+        zh: "上传文件 (.json / .saitotactic)",
     },
     pasteJsonOrLink: {
         en: "Paste Build JSON or Share URL",
@@ -630,6 +630,76 @@ export const translations = {
         en: "💾 Export .sav File",
         ja: "💾 .sav セーブ書き出し",
         zh: "💾 导出 .sav 存档",
+    },
+    exportSaito: {
+        en: "Export .saitotactic",
+        ja: ".saitotactic を書き出す",
+        zh: "导出 .saitotactic",
+    },
+    saitoDescription: {
+        en: "Import this build in Saito for the selected game. It includes your NaviCust layout, selected Mod Cards and Saito’s editable 30-chip starter folder.",
+        ja: "彩斗で対象のゲームを選び、ビルドをインポートしてください。ナビカスの配置、選択した改造カード、編集可能な初期フォルダ（30枚）が含まれます。",
+        zh: "在彩斗（Saito）中选择对应游戏后导入此构筑。文件包含当前拼放方案、已选改造卡和可编辑的 30 张初始芯片。",
+    },
+    saitoHpNotice: {
+        en: "The Saito build keeps its preset base HP of",
+        ja: "彩斗のビルドで使用する初期 HP は",
+        zh: "彩斗构筑将沿用原预设的基础 HP 值",
+    },
+    saitoPreserve: {
+        en: "Exporting .saitotactic keeps the original folder, Regular Chip and Tag Chips.",
+        ja: ".saitotactic の書き出し時に元のフォルダ、レギュラー、タッグチップを維持します。",
+        zh: "导出 .saitotactic 时保留原芯片夹、常规芯片和组合芯片。",
+    },
+    saitoReserve: {
+        en: "MegaMan’s layout is kept in reserve while another Navi is active.",
+        ja: "他のナビを使用中のため、ロックマンの配置を控えに保存します。",
+        zh: "当前使用其他领航员，洛克人的配置会保存在备用区。",
+    },
+    saitoInvalid: {
+        en: "Expected a Saito v1 build for EXE3–6.",
+        ja: "EXE3～6 の彩斗 v1 ビルドを選択してください。",
+        zh: "请选择 EXE3～6 的彩斗 v1 构筑文件。",
+    },
+    saitoUnknownPart: {
+        en: "Unsupported NaviCust program or color",
+        ja: "未対応のプログラムまたは色",
+        zh: "暂不支持此部件或颜色",
+    },
+    saitoStyleNotice: {
+        en: "The Style defaults to Heat. You can change its element in Saito.",
+        ja: "スタイルの初期属性はヒートです。彩斗で変更できます。",
+        zh: "型态默认使用火属性，可在彩斗中修改。",
+    },
+    saitoVersionError: {
+        en: "No matching Saito edition for this Style or card selection.",
+        ja: "このスタイルまたは改造カードに対応するバージョンがありません。",
+        zh: "没有与当前型态或改造卡匹配的彩斗版本。",
+    },
+    saitoLayoutError: {
+        en: "This layout cannot be exported. Solve again with the selected parts.",
+        ja: "この配置は書き出せません。選択中のパーツで再検索してください。",
+        zh: "无法导出此布局，请用当前部件重新求解。",
+    },
+    saitoCardError: {
+        en: "Check the selected Mod Cards and their capacity before exporting.",
+        ja: "改造カードの組み合わせと容量を確認してください。",
+        zh: "请检查所选改造卡的组合和容量。",
+    },
+    saitoSlotError: {
+        en: "Two Mod Cards need the same Saito slot",
+        ja: "彩斗で改造カードのスロットが重複しています",
+        zh: "两张改造卡在彩斗中占用同一槽位",
+    },
+    downloadSaito: {
+        en: "Download .saitotactic",
+        ja: ".saitotactic をダウンロード",
+        zh: "下载 .saitotactic",
+    },
+    saitoDownloaded: {
+        en: "Your Saito build is downloading.",
+        ja: "彩斗のビルドのダウンロードを開始しました。",
+        zh: "已开始下载彩斗构筑。",
     },
     exportSavDesc: {
         en: "Export a 100% completed GBA .sav save file with your solved NaviCust layout and Mod Cards injected.",

@@ -6,7 +6,7 @@ import { useInView } from "react-intersection-observer";
 
 import * as array2d from "./array2d";
 import AsyncSolver from "./async-solver";
-import { GridSettings, Part, placeAll, Requirement, Solution } from "./solver";
+import { GridSettings, isSolutionGeometryValid, Part, placeAll, Requirement, Solution } from "./solver";
 import { COLORS, getColorName } from "./colors";
 import { colorCompatibility, isPartCompatible } from "./compatibility";
 import { Data } from "./game-data";
@@ -96,7 +96,8 @@ import {
     searchModCards,
 } from "./modcards";
 import { BuildLibraryModal } from "./build-library-modal";
-import { SaveExportModal } from "./save-export-modal";
+import { parseSaitoTactic, readSaitoTactic, type SaitoTactic } from "./saito-tactic";
+import { SaveExportModal, type ExportFormat } from "./save-export-modal";
 import { MultiSelectDropdown } from "./multi-select-dropdown";
 import { getSavedBuilds, buildDataToProblem } from "./build-data";
 
@@ -2403,10 +2404,12 @@ function PartSelector({
     data,
     problem,
     onChange,
+    onReset,
     onNavigateToResults,
 }: {
     data: Data;
     problem: Problem;
+    onReset: () => void;
     onChange: (problem: Problem, solution?: Solution) => void;
     onNavigateToResults?: () => void;
 }) {
@@ -2958,9 +2961,7 @@ function PartSelector({
                         type="reset"
                         id="reset"
                         className="btn btn-danger"
-                        onClick={() => {
-                            onChange(emptyProblem(data));
-                        }}
+                        onClick={onReset}
                     >
                         <span>{t("reset", lang)}</span>
                     </button>
@@ -3301,14 +3302,14 @@ function Results({
     problem,
     data,
     onNavigateToSetup,
-    onExportSav,
+    onExportSolution,
     onSolutionFound,
     initialSolution,
 }: {
     problem: Problem;
     data: Data;
     onNavigateToSetup?: () => void;
-    onExportSav?: (solution: Solution, index: number) => void;
+    onExportSolution?: (solution: Solution, index: number, format: ExportFormat) => void;
     onSolutionFound?: (solution: Solution) => void;
     initialSolution?: Solution;
 }) {
@@ -3371,16 +3372,16 @@ function Results({
             if (nextDone) {
                 setDone(true);
             } else {
-                setSolutions((solutions) => {
-                    if (solutions.length === 0 && onSolutionFound) {
-                        onSolutionFound(value);
-                    }
-                    return [...solutions, value];
-                });
+                setSolutions(previous => [...previous, value]);
             }
             setPending(false);
         })();
-    }, [inView, done, pending, setDone, setSolutions, onSolutionFound, initialCells, data.parts, problem.requirements, gs]);
+    }, [inView, done, pending, setDone, setSolutions, initialCells, data.parts, problem.requirements, gs]);
+
+    const firstSolution = solutions[0];
+    React.useEffect(() => {
+        if (firstSolution) onSolutionFound?.(firstSolution);
+    }, [firstSolution, onSolutionFound]);
 
     return (
         <div>
@@ -3428,29 +3429,37 @@ function Results({
                                 style={{ overflow: "hidden" }}
                                 key={i}
                             >
-                                <div className="d-flex justify-content-between align-items-center mb-2">
-                                    <span className="fw-bold small text-muted text-uppercase">
-                                        {t("solution", lang)} #{i + 1}
-                                    </span>
+                                <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
                                     <div className="d-flex align-items-center gap-2">
+                                        <span className="fw-bold small text-muted text-uppercase">
+                                            {t("solution", lang)} #{i + 1}
+                                        </span>
                                         <SolutionBugStatus
                                             analysis={analysis}
                                             lang={lang}
                                             gameId={data.gameId}
                                             allowSupportBugGlitch={problem.constraints?.allowSupportBugGlitch}
                                         />
-                                        {onExportSav ? (
-                                            <button
-                                                type="button"
-                                                className="btn btn-sm btn-outline-success py-0 px-2 fw-semibold"
-                                                onClick={() => onExportSav(solution as Solution, i)}
-                                                title={t("exportSav", lang)}
-                                                style={{ fontSize: "0.8rem", height: "24px" }}
-                                            >
-                                                {t("exportSav", lang)}
-                                            </button>
-                                        ) : null}
                                     </div>
+                                    {onExportSolution && (
+                                        <div className="btn-group btn-group-sm">
+                                            {(["sav", "saitotactic"] as const).map(format => {
+                                                const label = t(format === "sav" ? "exportSav" : "exportSaito", lang);
+                                                return (
+                                                    <button
+                                                        key={format}
+                                                        type="button"
+                                                        className="btn btn-outline-success py-0 px-2 fw-semibold"
+                                                        onClick={() => onExportSolution(solution, i, format)}
+                                                        title={label}
+                                                        aria-label={label}
+                                                    >
+                                                        {format === "sav" ? "💾 .sav" : ".saitotactic"}
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
                                 </div>
                                 <div style={{ display: "flex", justifyContent: "center" }}>
                                     <Navicust
@@ -3649,8 +3658,9 @@ function App() {
     const [error, setError] = React.useState<string | null>(null);
 
     const [isBuildLibraryOpen, setIsBuildLibraryOpen] = React.useState(false);
-    const [exportSavTarget, setExportSavTarget] = React.useState<{ solution: Solution; index: number } | null>(null);
+    const [exportTarget, setExportTarget] = React.useState<{ solution: Solution; index: number; format: ExportFormat } | null>(null);
     const [optimizedLayout, setOptimizedLayout] = React.useState<{ problem: Problem; solution: Solution } | null>(null);
+    const [saitoSource, setSaitoSource] = React.useState<SaitoTactic>();
     const [latestSolution, setLatestSolution] = React.useState<Solution | undefined>(undefined);
 
     React.useEffect(() => {
@@ -3670,51 +3680,82 @@ function App() {
         return () => { cancelled = true; };
     }, []);
 
-    React.useEffect(() => {
-        if (!data) return;
-        const loadBuildId = queryParams.get("loadBuild");
-        if (loadBuildId) {
-            const allSaved = getSavedBuilds();
-            const found = allSaved.find(b => b.id === loadBuildId);
-            if (found && found.gameId === data.gameId) {
-                try {
-                    const { problem: loadedProblem } = buildDataToProblem(found, data);
-                    setProblem(loadedProblem);
-                    const nextUrl = new URL(window.location.href);
-                    nextUrl.searchParams.delete("loadBuild");
-                    window.history.replaceState({}, "", nextUrl.toString());
-                } catch (e) {
-                    console.error("Failed to load build from param:", e);
-                }
-            }
+    const loadProblem = React.useCallback((next: Problem, source?: SaitoTactic, solution?: Solution, targetData?: Data) => {
+        if (targetData && targetData !== data) {
+            window.history.pushState({ saitoSource: source }, "", `?game=${targetData.gameId}#${toHashString(next, targetData)}`);
+            setData(targetData);
         }
+        setExportTarget(null);
+        setSaitoSource(source);
+        setOptimizedLayout(solution ? { problem: next, solution } : null);
+        setLatestSolution(solution);
+        setProblem(next);
+        setError(null);
     }, [data]);
 
     React.useEffect(() => {
         if (!data) return;
         const onHashChange = () => {
             try {
+                const requestedGame = new URLSearchParams(location.search).get("game") || defaultGameId;
+                if (requestedGame !== data.gameId) {
+                    window.location.reload();
+                    return;
+                }
                 const restored = problemFromHash(window.location.hash, data);
-                setProblem(previous =>
-                    previous && toHashString(previous, data) === toHashString(restored, data)
-                        ? previous : restored
-                );
-                setError(null);
+                if (window.history.state?.saitoSource) {
+                    const source = parseSaitoTactic(window.history.state.saitoSource);
+                    const imported = readSaitoTactic(source, data);
+                    const sameLayout = toHashString(restored, data) === toHashString(imported.problem, data);
+                    loadProblem(restored, source, sameLayout ? imported.solution : undefined);
+                } else {
+                    loadProblem(restored);
+                }
             } catch (reason) {
                 console.error(reason);
                 setProblem(null);
+                setSaitoSource(undefined);
                 setError("This shared layout is invalid or unavailable for this game.・共有データが無効、またはこのゲームに対応していません。・此分享配置无效或不适用于当前游戏。");
             }
         };
-        onHashChange();
+        const loadBuildId = new URLSearchParams(location.search).get("loadBuild");
+        const saved = loadBuildId && getSavedBuilds().find(b => b.id === loadBuildId && b.gameId === data.gameId);
+        if (saved) {
+            const url = new URL(window.location.href);
+            url.searchParams.delete("loadBuild");
+            window.history.replaceState({}, "", url);
+            try {
+                const loaded = buildDataToProblem(saved, data);
+                const source = saved.saitoSource && parseSaitoTactic(saved.saitoSource);
+                loadProblem(loaded.problem, source, source && loaded.solution);
+            } catch (e) {
+                console.error("Failed to load build from param:", e);
+                onHashChange();
+            }
+        } else {
+            onHashChange();
+        }
+        // A cross-game traversal changes the query string and may skip hashchange.
+        window.addEventListener("popstate", onHashChange);
         window.addEventListener("hashchange", onHashChange);
-        return () => window.removeEventListener("hashchange", onHashChange);
-    }, [data]);
+        return () => {
+            window.removeEventListener("popstate", onHashChange);
+            window.removeEventListener("hashchange", onHashChange);
+        };
+    }, [data, loadProblem]);
 
     React.useEffect(() => {
         if (!data || !problem) return;
-        window.location.hash = toHashString(problem, data);
-    }, [data, problem]);
+        // Keep folders private to the history entry. Shared hashes contain only the puzzle.
+        const url = new URL(window.location.href);
+        if ((url.searchParams.get("game") || defaultGameId) !== data.gameId) return;
+        url.hash = toHashString(problem, data);
+        if (url.href !== window.location.href) {
+            window.history.pushState({ saitoSource }, "", url);
+        } else {
+            window.history.replaceState({ saitoSource }, "", url);
+        }
+    }, [data, problem, saitoSource]);
 
     const compatibility = data && problem ? colorCompatibility(data, problem) : null;
     const deck = data && problem?.modCards?.length ? computeDeckStats(problem.modCards, data.gameId) : null;
@@ -3791,7 +3832,7 @@ function App() {
                             <li className="nav-item" key={key}>
                                 <a
                                     className={`nav-link ${
-                                        game == key ? "active" : ""
+                                        (data?.gameId ?? game) === key ? "active" : ""
                                     }`}
                                     href={`?game=${key}`}
                                 >
@@ -3800,6 +3841,19 @@ function App() {
                             </li>
                         ))}
                     </ul>
+                    {saitoSource && (
+                        <div className="alert alert-info small py-2 px-3 mb-2">
+                            <strong>Saito · {saitoSource.title}</strong>
+                            <div>{t("saitoPreserve", lang)}</div>
+                            {saitoSource.tactic.navi !== "megaman" && <div>{t("saitoReserve", lang)}</div>}
+                            {problem?.requirements.length === 0 && (
+                                <button className="btn btn-sm btn-outline-success mt-1" type="button"
+                                    onClick={() => setExportTarget({ format: "saitotactic", solution: [], index: 0 })}>
+                                    {t("exportSaito", lang)}
+                                </button>
+                            )}
+                        </div>
+                    )}
                     {error ? (
                         <div className="alert alert-danger" role="alert">
                             {tBilingual(error, lang)}
@@ -3816,12 +3870,19 @@ function App() {
                     ) : null}
                     {data != null && problem != null ? (
                         <PartSelector
+                            key={data.gameId}
                             data={data}
                             problem={problem}
-                            onChange={(problem, solution) => {
-                                setOptimizedLayout(solution ? { problem, solution } : null);
-                                setLatestSolution(solution);
-                                setProblem(problem);
+                            onReset={() => loadProblem(emptyProblem(data))}
+                            onChange={(next, solution) => {
+                                // Card-only edits can keep the imported placement as the first result.
+                                if (!solution && saitoSource && optimizedLayout?.problem === problem &&
+                                    next.requirements === problem.requirements &&
+                                    isSolutionGeometryValid(data.parts, next.requirements, optimizedLayout.solution,
+                                        makeGridSettings(data, next), next.spinnableColors)) {
+                                    solution = optimizedLayout.solution;
+                                }
+                                loadProblem(next, saitoSource, solution);
                             }}
                             onNavigateToResults={() => setMobileTab("results")}
                         />
@@ -3866,13 +3927,13 @@ function App() {
                         </div>
                     ) : data != null && problem != null ? (
                         <Results
-                            key={JSON.stringify([problem, optimizedLayout?.problem === problem ? optimizedLayout.solution : null])}
+                            key={JSON.stringify([data.gameId, problem, optimizedLayout?.problem === problem ? optimizedLayout.solution : null])}
                             initialSolution={optimizedLayout?.problem === problem ? optimizedLayout.solution : undefined}
                             data={data}
                             problem={problem}
                             onNavigateToSetup={() => setMobileTab("setup")}
-                            onExportSav={(solution, index) => setExportSavTarget({ solution, index })}
-                            onSolutionFound={(solution) => setLatestSolution(solution)}
+                            onExportSolution={(solution, index, format) => setExportTarget({ solution, index, format })}
+                            onSolutionFound={setLatestSolution}
                         />
                     ) : null}
                     <footer className="mt-4 pt-3 pb-4 border-top text-center text-muted small">
@@ -3919,18 +3980,21 @@ function App() {
                         data={data}
                         problem={problem}
                         solution={latestSolution}
-                        onLoadProblem={(p) => setProblem(p)}
+                        saitoSource={saitoSource}
+                        onLoadProblem={loadProblem}
                         lang={lang}
                     />
                 ) : null}
-                {data && problem && exportSavTarget ? (
+                {data && problem && exportTarget ? (
                     <SaveExportModal
-                        isOpen={Boolean(exportSavTarget)}
-                        onClose={() => setExportSavTarget(null)}
+                        source={saitoSource}
+                        format={exportTarget.format}
+                        isOpen={Boolean(exportTarget)}
+                        onClose={() => setExportTarget(null)}
                         data={data}
                         problem={problem}
-                        solution={exportSavTarget.solution}
-                        solutionIndex={exportSavTarget.index}
+                        solution={exportTarget.solution}
+                        solutionIndex={exportTarget.index}
                         lang={lang}
                     />
                 ) : null}

@@ -2,6 +2,16 @@
 
 An automatic NaviCust layout solver for BN3 / EXE3, BN4 / EXE4, BN5 / EXE5, and BN6 / EXE6.
 
+## Saito builds
+
+Choose **.saitotactic** on a solution to export a [Saito](https://github.com/masuexe/saito) v1 build for EXE3–6. New builds use the selected edition’s forms, 30-chip starter folder and 1000 base HP. Non-normal EXE3 Styles start with Heat. You can change the element in Saito.
+
+To keep an existing folder, open **Build Library → Import Build** and select the original `.saitotactic`. Fullcust opens the corresponding game and shows the imported layout first. Edit the parts or Mod Cards, then choose **.saitotactic** on the desired solution. The downloaded copy keeps the original folder order, chip codes, gaps, Regular Chip, Tag Chips, ABD profiles and ruleset. With a different Navi active, Fullcust edits MegaMan’s reserved layout.
+
+The browser history entry and local saved builds retain the source. Reset or load a different build to start over. Shared links and `.fullcust.json` files omit the folder. GBA `.sav` exports still use their own save templates.
+
+The offline catalog follows [Saito’s tactic reader](https://github.com/masuexe/saito/blob/5de0138464965a1e199e11cabd5fdef518a3552a/crates/saito/src/builds/store.rs) and the game-specific `content/exe*/compat` and `rules/builds.luau` tables. Refresh it with `python3 scripts/import-saito.py ../saito` (Python 3.11+). EXE4 uses printed card IDs and Saito’s slot definitions because Fullcust’s list interleaves Soul cards. Unsupported programs and cards produce an import error, and two cards needing the same Saito slot block export.
+
 ## Local development
 
 Use Node.js 22 and pnpm 10:
