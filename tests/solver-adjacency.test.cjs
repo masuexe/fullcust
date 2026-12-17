@@ -107,3 +107,18 @@ test("interchangeable white Speed+1 copies avoid permutation search", () => {
     // most C(20,1) + C(20,2) + C(20,3) + C(20,4) nonempty prefixes.
     assert.ok(attempts <= 20 + 190 + 1140 + 4845);
 });
+
+test("mixed UnderSht compression preserves both one- and two-program activation", () => {
+    const partIndex = data.partIds.indexOf("bn6:13:white");
+    const requirements = [false, null, null].map(compressed => ({
+        partIndex, constraint: { compressed, onCommandLine: null, minBugLevel: 0, maxBugLevel: Infinity },
+    }));
+    const settings = { width: 2, height: 2, commandLineRow: 0, hasOob: false };
+    // The uncompressed domino can occupy either row or column. Putting it
+    // on either row gives the same per-cell levels but activates different copies.
+    const solutions = [...solve(data.parts, requirements, settings, spin, undefined, true, undefined, true)];
+    const boards = solutions.map(solution => placeAll(data.parts, requirements, solution, settings));
+    assert.deepEqual(boards.map(cells => cells.map(i => i === 0 ? "#" : ".").join("")).sort(),
+        ["##..", "#.#.", ".#.#", "..##"]);
+    assert.deepEqual(boards.map(cells => new Set(cells.slice(0, 2)).size).sort(), [1, 2, 2, 2]);
+});

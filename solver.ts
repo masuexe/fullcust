@@ -244,8 +244,10 @@ export function* solve(
                 // program activation or bug levels. Keep those outcomes distinct.
                 for (let i = 0; i < selected.length; i++) {
                     const c = selected[i];
-                    // One bit for the command line, two for the base level (0..2).
-                    const state = (levels[i] << 3) | (c.baseBugLevel << 1) | +c.onCommandLine;
+                    // Compression fixes the cell count per copy. Without it,
+                    // two active singletons can look like one active domino.
+                    const state = (levels[i] << 4) | (c.baseBugLevel << 2) |
+                        (+c.placement.compressed << 1) | +c.onCommandLine;
                     for (const index of c.cellIndices) {
                         keyCells[2 * index] = requirements[i].partIndex + 1;
                         keyCells[2 * index + 1] = state;
