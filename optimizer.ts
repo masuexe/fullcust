@@ -785,7 +785,7 @@ export function optimizeModCards(options: ModCardOptimizeOptions): string[] {
     if (gameId === "bn3") return [];
     if (!cardSpecConstraintsPossible(constraints)) return [];
 
-    const allCards = getModCards(gameId);
+    let allCards = getModCards(gameId);
     if (!allCards || allCards.length === 0) return [...existingCardIds];
 
     const forbiddenBugs = constraints?.forbiddenBugs || [];
@@ -793,13 +793,30 @@ export function optimizeModCards(options: ModCardOptimizeOptions): string[] {
     const requiredBugs = bugRules
         ? Object.entries(bugRules).filter(([_, tol]) => tol === "required").map(([b]) => b)
         : [];
-    const locked = [...existingCardIds, ...lockedCardIds];
+    const locked: string[] = [];
+    const lockCard = (id: string) => {
+        if (gameId === "bn6") {
+            const number = getModCard(id, gameId)?.cardNo;
+            const index = locked.findIndex(other => getModCard(other, gameId)?.cardNo === number);
+            if (index >= 0) {
+                if (locked[index] !== id) return;
+                // A later goal can need this same card to write its effect last.
+                locked.splice(index, 1);
+            } else {
+                // Keep the selected edition available for reuse, but exclude
+                // its other edition from subsequent locks and the knapsack.
+                allCards = allCards.filter(c => c.cardNo !== number || c.id === id);
+            }
+        }
+        locked.push(id);
+    };
+    for (const id of [...existingCardIds, ...lockedCardIds]) lockCard(id);
     const minSoulTime = gameId === "bn5" ? constraints?.minSoulTime : undefined;
 
     if (minSoulTime !== undefined && minSoulTime > 7 && !locked.includes("136-B035")) {
         const snake = getModCard("136-B035", "bn5");
         if (snake && isCardAcceptableUnderPolicy(snake, policy, forbiddenBugs, bugRules)) {
-            locked.push("136-B035");
+            lockCard("136-B035");
         }
     }
 
@@ -811,7 +828,7 @@ export function optimizeModCards(options: ModCardOptimizeOptions): string[] {
         );
         if (matchingCards.length > 0) {
             matchingCards.sort((a, b) => evaluateCardScore(b, target, requiredBugs) - evaluateCardScore(a, target, requiredBugs));
-            locked.push(matchingCards[0].id);
+            lockCard(matchingCards[0].id);
         }
     }
 
@@ -823,7 +840,7 @@ export function optimizeModCards(options: ModCardOptimizeOptions): string[] {
         );
         if (matchingCards.length > 0) {
             matchingCards.sort((a, b) => evaluateCardScore(b, target, requiredBugs) - evaluateCardScore(a, target, requiredBugs));
-            locked.push(matchingCards[0].id);
+            lockCard(matchingCards[0].id);
         }
     }
 
@@ -835,7 +852,7 @@ export function optimizeModCards(options: ModCardOptimizeOptions): string[] {
         );
         if (matchingCards.length > 0) {
             matchingCards.sort((a, b) => evaluateCardScore(b, target, requiredBugs) - evaluateCardScore(a, target, requiredBugs));
-            locked.push(matchingCards[0].id);
+            lockCard(matchingCards[0].id);
         }
     }
 
@@ -849,7 +866,7 @@ export function optimizeModCards(options: ModCardOptimizeOptions): string[] {
         );
         if (matchingCards.length > 0) {
             matchingCards.sort((a, b) => evaluateCardScore(b, target, requiredBugs, constraints?.requiredAbilities) - evaluateCardScore(a, target, requiredBugs, constraints?.requiredAbilities));
-            locked.push(matchingCards[0].id);
+            lockCard(matchingCards[0].id);
         }
     }
 
@@ -864,7 +881,7 @@ export function optimizeModCards(options: ModCardOptimizeOptions): string[] {
             );
             if (csCards.length > 0) {
                 csCards.sort((a, b) => evaluateCardScore(b, target, requiredBugs, constraints?.requiredAbilities) - evaluateCardScore(a, target, requiredBugs, constraints?.requiredAbilities));
-                locked.push(csCards[0].id);
+                lockCard(csCards[0].id);
             }
         }
         if (!currentDeck.chargeAddition && !locked.some(id => Boolean(getModCard(id, gameId)?.chargeAddition))) {
@@ -875,7 +892,7 @@ export function optimizeModCards(options: ModCardOptimizeOptions): string[] {
             );
             if (caCards.length > 0) {
                 caCards.sort((a, b) => evaluateCardScore(b, target, requiredBugs, constraints?.requiredAbilities) - evaluateCardScore(a, target, requiredBugs, constraints?.requiredAbilities));
-                locked.push(caCards[0].id);
+                lockCard(caCards[0].id);
             }
         }
     }
@@ -885,7 +902,7 @@ export function optimizeModCards(options: ModCardOptimizeOptions): string[] {
         const erballCard = getModCard("136-A006", "bn5");
         if (erballCard && isCardAcceptableUnderPolicy(erballCard, policy, forbiddenBugs, bugRules)) {
             if (!locked.includes("136-A006")) {
-                locked.push("136-A006");
+                lockCard("136-A006");
             }
         }
     }
@@ -900,7 +917,7 @@ export function optimizeModCards(options: ModCardOptimizeOptions): string[] {
         );
         if (matchingCards.length > 0) {
             matchingCards.sort((a, b) => evaluateCardScore(b, target, requiredBugs) - evaluateCardScore(a, target, requiredBugs));
-            locked.push(matchingCards[0].id);
+            lockCard(matchingCards[0].id);
         }
     }
 
@@ -911,7 +928,7 @@ export function optimizeModCards(options: ModCardOptimizeOptions): string[] {
         );
         if (matchingCards.length > 0) {
             matchingCards.sort((a, b) => evaluateCardScore(b, target, requiredBugs) - evaluateCardScore(a, target, requiredBugs));
-            locked.push(matchingCards[0].id);
+            lockCard(matchingCards[0].id);
         }
     }
 
@@ -919,7 +936,7 @@ export function optimizeModCards(options: ModCardOptimizeOptions): string[] {
         const matchingCards = allCards.filter(c => c.body !== undefined && isBodyAllowed(c.body, constraints) &&
             isCardAcceptableUnderPolicy(c, policy, forbiddenBugs, bugRules));
         matchingCards.sort((a, b) => evaluateCardScore(b, target, requiredBugs) - evaluateCardScore(a, target, requiredBugs));
-        if (matchingCards.length > 0) locked.push(matchingCards[0].id);
+        if (matchingCards.length > 0) lockCard(matchingCards[0].id);
     }
 
     // Lock required Gauge speed if specified (only if baseline 'normal' does not already satisfy it)
@@ -931,7 +948,7 @@ export function optimizeModCards(options: ModCardOptimizeOptions): string[] {
         );
         if (matchingCards.length > 0) {
             matchingCards.sort((a, b) => evaluateCardScore(b, target, requiredBugs) - evaluateCardScore(a, target, requiredBugs));
-            locked.push(matchingCards[0].id);
+            lockCard(matchingCards[0].id);
         }
     }
 
@@ -950,7 +967,7 @@ export function optimizeModCards(options: ModCardOptimizeOptions): string[] {
             if (matchingCards.length > 0) {
                 matchingCards.sort((a, b) => evaluateCardScore(b, target, requiredBugs, constraints?.requiredAbilities) - evaluateCardScore(a, target, requiredBugs, constraints?.requiredAbilities));
                 const pick = matchingCards[0];
-                locked.push(pick.id);
+                lockCard(pick.id);
                 for (const a of pick.abilities || []) covered.add(a);
             }
         }
@@ -978,16 +995,11 @@ export function optimizeModCards(options: ModCardOptimizeOptions): string[] {
             );
             if (matchingCards.length > 0) {
                 matchingCards.sort((a, b) => evaluateCardScore(b, target, requiredBugs, constraints?.requiredAbilities, minSoulTime) - evaluateCardScore(a, target, requiredBugs, constraints?.requiredAbilities, minSoulTime));
-                locked.push(matchingCards[0].id);
+                lockCard(matchingCards[0].id);
             }
         }
     }
 
-    // Several locks can select the same supplier. Preserve its last write.
-    if (gameId === "bn6") {
-        const unique = locked.filter((id, i) => locked.lastIndexOf(id) === i);
-        locked.splice(0, locked.length, ...unique);
-    }
     const lockedSet = new Set(locked);
     const lockedSoulTime = gameId === "bn5" ? (computeDeckStats(locked, "bn5").stats.soulTime ?? 0) : 0;
     const lockedMb = gameId === "bn5" ? computeDeckStats(locked, "bn5").totalMb : 0;

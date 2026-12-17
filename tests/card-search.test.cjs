@@ -6,7 +6,7 @@ const { parseGameData } = require("../game-data.ts");
 const { emptyProblem, fromHashString, toHashString } = require("../problem.ts");
 const { computeDeckStats, getModCard, isDeckLegal } = require("../modcards.ts");
 const { BUG_SPEC_OPTIONS, computeBuildStats, analyzeSolutionBugs, getEffectiveInBattleBugs } = require("../effects.ts");
-const { optimizeBuild, solveForDisplay, busterMinimumsPossible, requirementsUnderPolicy,
+const { optimizeBuild, optimizeModCards, solveForDisplay, busterMinimumsPossible, requirementsUnderPolicy,
     doesBuildSatisfyConstraints } = require("../optimizer.ts");
 const { enumerateCardDecks, searchBuilds } = require("../exhaustive-optimizer.ts");
 const { findFeasibleBuild } = require("../feasible-optimizer.ts");
@@ -116,4 +116,19 @@ test("a single 80 MB card can meet two goals in exhaustive automatic search", ()
     assert.equal(result.completed, true);
     assert.deepEqual(result.best?.problem.modCards, ["137-C002"]);
     assert.equal(result.best.stats.modMbUsed, 80);
+});
+
+test("BN6 automatic locks reuse the selected BassCross edition after Shield changes the body", () => {
+    const rules = { ...bugRules, customDamage: "forbidden" };
+    for (const [move, id] of [["ShootingBuster", "136-D001-G"], ["HelzRolling", "136-D001-F"]]) {
+        const constraints = { bugRules: rules, requiredSpecialMove: move, requiredBLeft: "Shield", requiredBody: "Normal" };
+        const result = optimizeBuild({ data: { ...data, parts: [], partMetas: [] }, problem: emptyProblem(data),
+            constraints, modCardMode: "auto" });
+        assert.deepEqual(result?.problem.modCards, ["137-B009", id]);
+        assert.equal(result.stats.modMbUsed, 78);
+    }
+    const cards = optimizeModCards({ gameId: "bn6", existingCardIds: ["136-D001-G"],
+        constraints: { bugRules: rules, requiredSpecialMove: "HelzRolling" } });
+    assert.ok(cards.includes("136-D001-G"));
+    assert.ok(isDeckLegal(computeDeckStats(cards)));
 });
