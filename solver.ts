@@ -61,74 +61,16 @@ function arrayCountTrue(arr: boolean[]): number {
     return n;
 }
 
-function arrayAny(arr: boolean[]): boolean {
-    for (const v of arr) {
-        if (v) {
-            return true;
-        }
-    }
-    return false;
-}
-
-function arrayBooleanToNumber(arr: boolean[]): number[] {
-    const out = new Array(arr.length);
-    for (let i = 0; i < arr.length; ++i) {
-        out[i] = +arr[i];
-    }
-    return out;
-}
-
-function trim(arr2d: array2d.Array2D<boolean>): array2d.Array2D<boolean> {
-    let left = 0;
-    for (; left < arr2d.ncols; ++left) {
-        if (arrayAny(array2d.col(arr2d, left))) {
-            break;
-        }
-    }
-
-    let top = 0;
-    for (; top < arr2d.nrows; ++top) {
-        if (arrayAny(array2d.row(arr2d, top))) {
-            break;
-        }
-    }
-
-    let right = arr2d.ncols - 1;
-    for (; right >= 0; --right) {
-        if (arrayAny(array2d.col(arr2d, right))) {
-            break;
-        }
-    }
-    ++right;
-
-    let bottom = arr2d.nrows - 1;
-    for (; bottom >= 0; --bottom) {
-        if (arrayAny(array2d.row(arr2d, bottom))) {
-            break;
-        }
-    }
-    ++bottom;
-
-    const nrows = bottom - top;
-    const ncols = right - left;
-
-    return array2d.subarray(arr2d, top, left, nrows, ncols);
-}
-
 class Grid {
-    hasOob: boolean;
-    commandLineRow: number;
     cells: array2d.Array2D<number>;
 
     constructor(settings: GridSettings) {
-        this.hasOob = settings.hasOob;
-        this.commandLineRow = settings.commandLineRow;
         this.cells = array2d.full<number>(
             Cell.Empty,
             settings.height,
             settings.width
         );
-        if (this.hasOob) {
+        if (settings.hasOob) {
             this.cells[0 * settings.width + 0] = Cell.Forbidden;
             this.cells[0 * settings.width + (settings.width - 1)] =
                 Cell.Forbidden;
@@ -138,66 +80,6 @@ class Grid {
             this.cells[(settings.height - 1) * settings.width + 0] =
                 Cell.Forbidden;
         }
-    }
-
-    canPlace(mask: array2d.Array2D<boolean>, pos: Position) {
-        let srcTop = 0;
-        let dstTop = 0;
-        if (pos.y < 0) {
-            srcTop = -pos.y;
-        } else {
-            dstTop = pos.y;
-        }
-
-        let srcLeft = 0;
-        let dstLeft = 0;
-        if (pos.x < 0) {
-            srcLeft = -pos.x;
-        } else {
-            dstLeft = pos.x;
-        }
-
-        // Check if the source mask isn't getting clipped.
-        for (let y = 0; y < mask.nrows; ++y) {
-            for (let x = 0; x < mask.ncols; ++x) {
-                if (
-                    x >= srcLeft &&
-                    y >= srcTop &&
-                    x < mask.ncols - dstLeft &&
-                    y < mask.nrows - dstTop
-                ) {
-                    continue;
-                }
-
-                if (mask[y * mask.ncols + x]) {
-                    return false;
-                }
-            }
-        }
-
-        for (let y = 0; y < mask.nrows - srcTop; ++y) {
-            for (let x = 0; x < mask.ncols - srcLeft; ++x) {
-                const srcX = x + srcLeft;
-                const srcY = y + srcTop;
-                const dstX = x + dstLeft;
-                const dstY = y + dstTop;
-
-                if (!mask[srcY * mask.ncols + srcX]) {
-                    continue;
-                }
-
-                if (dstX >= this.cells.ncols || dstY >= this.cells.nrows) {
-                    return false;
-                }
-
-                const gridCellsIdx = dstY * this.cells.ncols + dstX;
-                if (this.cells[gridCellsIdx] != Cell.Empty) {
-                    return false;
-                }
-            }
-        }
-
-        return true;
     }
 
     placeNoCheck(
@@ -247,16 +129,9 @@ interface Candidate {
     placement: Placement;
     // Grid cell indices this placement covers.
     cellIndices: number[];
+    onCommandLine: boolean;
     // Bug level of this placement alone (out of bounds + solidness), excluding same-color adjacency bugs.
     baseBugLevel: number;
-}
-
-function encodeMaskToString(mask: array2d.Array2D<boolean>): string {
-    return String.fromCharCode(
-        mask.nrows,
-        mask.ncols,
-        ...arrayBooleanToNumber(mask)
-    );
 }
 
 export function* solve(
@@ -280,38 +155,51 @@ export function* solve(
     }
 
     const candidates = new Array<[number, Candidate[]]>(requirements.length);
+    const previousCopy = requirements.map(() => -1);
+    let needsGridDedup = false;
     for (let i = 0; i < requirements.length; ++i) {
         const req = requirements[i];
         const part = parts[req.partIndex];
-        candidates[i] = [
-            i,
-            candidatesForPart(
-                part,
-                gridSettings,
-                req.constraint,
-                spinnableColors[part.color] || false
-            ),
-        ];
-    }
+        // Only interchangeable copies may share the same traversal order.
+        // Different constraints can make the reverse assignment the only valid one.
+        if (deduplicate) {
+            for (let j = i - 1; j >= 0; j--) {
+                if (requirements[j].partIndex !== req.partIndex) continue;
+                const a = req.constraint, b = requirements[j].constraint;
+                if (a.compressed === b.compressed && a.onCommandLine === b.onCommandLine &&
+                    a.minBugLevel === b.minBugLevel && a.maxBugLevel === b.maxBugLevel &&
+                    Boolean(preferOffLineReqs?.[i]) === Boolean(preferOffLineReqs?.[j])) {
+                    previousCopy[i] = j;
+                    break;
+                }
+                needsGridDedup = true;
+            }
+        }
+        const prev = previousCopy[i];
+        if (prev >= 0) {
+            const placements = candidates[prev][1];
+            candidates[i] = [i, placements];
+            // Multi-cell copies can tile the same region in different ways.
+            if (placements.some(c => c.cellIndices.length > 1)) needsGridDedup = true;
+            continue;
+        }
+        const placements = candidatesForPart(part, gridSettings, req.constraint, spinnableColors[part.color], deduplicate);
+        if (!placements.length) return;
+        candidates[i] = [i, placements];
 
-    if (preferProgramsOnCommandLine) {
-        const touchesLine = (candidate: Candidate) => candidate.cellIndices.some(index =>
-            Math.floor(index / gridSettings.width) === gridSettings.commandLineRow);
-        for (const [reqIdx, placements] of candidates) {
-            const req = requirements[reqIdx];
-            const isSolid = parts[req.partIndex].isSolid;
+        if (preferProgramsOnCommandLine) {
             const minBug = req.constraint.minBugLevel;
-            const preferOffLine = Boolean(preferOffLineReqs?.[reqIdx]) &&
+            const preferOffLine = Boolean(preferOffLineReqs?.[i]) &&
                 req.constraint.onCommandLine !== true &&
                 req.constraint.maxBugLevel > 0;
-            const preferOnLine = isSolid && !preferOffLine;
+            const preferOnLine = part.isSolid && !preferOffLine;
             // Reorder only: explicit placement constraints and fallbacks survive.
             // Combat solid programs prefer touching the command line; Plus parts and
             // bug-trigger non-battle programs prefer staying off it (in-bounds Lv1 bug before OOB Lv2).
             placements.sort((a, b) => {
                 const lineCmp = preferOnLine
-                    ? Number(touchesLine(b)) - Number(touchesLine(a))
-                    : Number(touchesLine(a)) - Number(touchesLine(b));
+                    ? Number(b.onCommandLine) - Number(a.onCommandLine)
+                    : Number(a.onCommandLine) - Number(b.onCommandLine);
                 if (lineCmp !== 0) return lineCmp;
                 if (minBug > 0) {
                     const meetsCmp = Number(a.baseBugLevel < minBug) - Number(b.baseBugLevel < minBug);
@@ -322,153 +210,111 @@ export function* solve(
         }
     }
 
-    // Heuristic: fit hard to fit blocks first, then easier ones.
-    //
-    // If two blocks are just as hard to fit, make sure to group ones of the same type together.
-    candidates.sort(([i, a], [j, b]) => {
-        const cmp = a.length - b.length;
-        if (cmp != 0) {
-            return cmp;
-        }
-        return i - j;
+    // Fit the most constrained parts first, preserving input order on ties.
+    candidates.sort(([i, a], [j, b]) => a.length - b.length || i - j);
+
+    const cells = new Grid(gridSettings).cells;
+    const colors = requirements.map(req => parts[req.partIndex].color);
+    const levels = requirements.map(() => 0);
+    const chosen = new Array<number>(requirements.length);
+    const neighbors = gridNeighbors(gridSettings);
+
+    const selected = new Array<Candidate>(requirements.length);
+    const visited = needsGridDedup ? new Set<string>() : undefined;
+    // Two code units per cell: part ID and placement state. Reuse the buffer
+    // so each completed grid needs just one string allocation.
+    const keyCells = needsGridDedup ? new Array<number>(cells.length * 2).fill(0) : [];
+
+    // Each remaining part of this color can add at most one violation to
+    // each placed part. Other colors cannot change these bounds.
+    const bounds = candidates.map(([i], depth) => {
+        const earlier = candidates.slice(0, depth).map(([j]) => j).filter(j => colors[i] === colors[j]);
+        return {
+            remaining: candidates.slice(depth + 1).filter(([j]) => colors[i] === colors[j]).length,
+            checkAdjacency: earlier.length > 0,
+            minima: [...earlier, i].filter(j => requirements[j].constraint.minBugLevel > 0),
+        };
     });
 
-    const grid = new Grid(gridSettings);
-    const cells = grid.cells;
-    const ncols = cells.ncols;
-    const nrows = cells.nrows;
-
-    const isBorder = new Array<boolean>(cells.length);
-    for (let i = 0; i < cells.length; ++i) {
-        const x = i % ncols;
-        const y = (i - x) / ncols;
-        isBorder[i] = x === 0 || y === 0 || x === ncols - 1 || y === nrows - 1;
-    }
-
-    const reqColors = new Array<number>(requirements.length);
-    const reqMaxBugLevels = new Array<number>(requirements.length);
-    for (let i = 0; i < requirements.length; ++i) {
-        reqColors[i] = parts[requirements[i].partIndex].color;
-        reqMaxBugLevels[i] = requirements[i].constraint.maxBugLevel;
-    }
-
-    // Base bug level of each placed requirement: only meaningful while the requirement is on the grid.
-    const placedBaseBugLevels = new Array<number>(requirements.length).fill(0);
-
-    // Part index (offset by 1, so empty cells are 0) per grid cell, maintained incrementally so visited grids can be keyed cheaply.
-    const partCells = new Array<number>(cells.length).fill(0);
-
-    function candidateFits(candidate: Candidate, reqIdx: number): boolean {
-        const cellIndices = candidate.cellIndices;
-
-        for (let i = 0; i < cellIndices.length; ++i) {
-            if (cells[cellIndices[i]] !== Cell.Empty) {
-                return false;
+    function* search(depth: number): Iterable<Solution> {
+        if (depth === candidates.length) {
+            // Only remember grids after every copy satisfies its own constraints.
+            if (visited) {
+                // Equal part IDs can hide different tilings, with different
+                // program activation or bug levels. Keep those outcomes distinct.
+                for (let i = 0; i < selected.length; i++) {
+                    const c = selected[i];
+                    // One bit for the command line, two for the base level (0..2).
+                    const state = (levels[i] << 3) | (c.baseBugLevel << 1) | +c.onCommandLine;
+                    for (const index of c.cellIndices) {
+                        keyCells[2 * index] = requirements[i].partIndex + 1;
+                        keyCells[2 * index + 1] = state;
+                    }
+                }
+                const key = String.fromCharCode(...keyCells);
+                keyCells.fill(0);
+                if (visited.has(key)) return;
+                visited.add(key);
             }
-        }
-
-        // Same-colored adjacent blocks bug both blocks, and placing more blocks never removes a bug.
-        // So if this placement is already known to push any block past its maximum bug level, nothing
-        // we place later can fix it: prune the whole subtree immediately.
-        let adjacent = false;
-        for (let i = 0; i < cellIndices.length; ++i) {
-            const idx = cellIndices[i];
-            const x = idx % ncols;
-            const y = (idx - x) / ncols;
-            for (let d = 0; d < 4; ++d) {
-                const x2 = x + NEIGHBOR_DXS[d];
-                const y2 = y + NEIGHBOR_DYS[d];
-                if (x2 < 0 || x2 >= ncols || y2 < 0 || y2 >= nrows) {
-                    continue;
-                }
-                const idx2 = y2 * ncols + x2;
-
-                const neighborReqIdx = cells[idx2];
-                if (neighborReqIdx < 0) {
-                    continue;
-                }
-                if (reqColors[neighborReqIdx] !== reqColors[reqIdx]) {
-                    continue;
-                }
-
-                // Ignore touching in out of bounds regions.
-                if (grid.hasOob && isBorder[idx] && isBorder[idx2]) {
-                    continue;
-                }
-
-                adjacent = true;
-                if (
-                    placedBaseBugLevels[neighborReqIdx] + 1 >
-                    reqMaxBugLevels[neighborReqIdx]
-                ) {
-                    return false;
-                }
-            }
-        }
-        if (adjacent && candidate.baseBugLevel + 1 > reqMaxBugLevels[reqIdx]) {
-            return false;
-        }
-
-        return true;
-    }
-
-    const visited = new Set();
-
-    for (const raw of (function* helper(
-        candidateIdx: number
-    ): Iterable<{ reqIdx: number; placement: Placement }[]> {
-        if (candidateIdx === candidates.length) {
-            yield [];
+            yield selected.map(c => c.placement);
             return;
         }
 
-        const [reqIdx, cands] = candidates[candidateIdx];
-        const partCellValue = requirements[reqIdx].partIndex + 1;
-
-        for (const candidate of cands) {
-            // Let bounded callers stop even when no complete layout is yielded.
+        const [i, placements] = candidates[depth];
+        const { remaining, checkAdjacency, minima } = bounds[depth];
+        const max = requirements[i].constraint.maxBugLevel;
+        const adjacent: number[] = [];
+        const start = previousCopy[i] < 0 ? 0 : chosen[previousCopy[i]] + 1;
+        nextPlacement: for (let k = start; k < placements.length; k++) {
             if (shouldStop()) return;
             onPlacementAttempt?.();
-            if (!candidateFits(candidate, reqIdx)) {
-                continue;
+            const candidate = placements[k];
+            for (const index of candidate.cellIndices) {
+                if (cells[index] !== Cell.Empty) continue nextPlacement;
             }
 
-            const cellIndices = candidate.cellIndices;
-            for (let i = 0; i < cellIndices.length; ++i) {
-                cells[cellIndices[i]] = reqIdx;
-                partCells[cellIndices[i]] = partCellValue;
-            }
-            placedBaseBugLevels[reqIdx] = candidate.baseBugLevel;
-
-            const gridByParts = String.fromCharCode(...partCells);
-            if (!deduplicate || !visited.has(gridByParts)) {
-                if (deduplicate) visited.add(gridByParts);
-
-                for (const solution of helper(candidateIdx + 1)) {
-                    solution.push({ reqIdx, placement: candidate.placement });
-                    if (
-                        candidateIdx === candidates.length - 1 &&
-                        !solutionIsAdmissible(parts, requirements, grid)
-                    ) {
-                        continue;
+            // A pair contributes once in both directions, even across many edges.
+            adjacent.length = 0;
+            if (checkAdjacency) {
+                for (const index of candidate.cellIndices) {
+                    for (const other of neighbors[index]) {
+                        const j = cells[other];
+                        if (j < 0 || colors[j] !== colors[i] || adjacent.includes(j)) continue;
+                        if (levels[j] + 1 > requirements[j].constraint.maxBugLevel ||
+                            candidate.baseBugLevel + adjacent.length + 1 > max) continue nextPlacement;
+                        adjacent.push(j);
                     }
-                    yield solution;
                 }
             }
 
-            for (let i = 0; i < cellIndices.length; ++i) {
-                cells[cellIndices[i]] = Cell.Empty;
-                partCells[cellIndices[i]] = 0;
+            levels[i] = candidate.baseBugLevel + adjacent.length;
+            for (const j of adjacent) levels[j]++;
+            if (minima.every(j => levels[j] + remaining >= requirements[j].constraint.minBugLevel)) {
+                for (const index of candidate.cellIndices) cells[index] = i;
+                chosen[i] = k;
+                selected[i] = candidate;
+                yield* search(depth + 1);
+                for (const index of candidate.cellIndices) cells[index] = Cell.Empty;
             }
+            for (const j of adjacent) levels[j]--;
         }
-    })(0)) {
-        raw.sort(({ reqIdx: i }, { reqIdx: j }) => i - j);
-        const solution = new Array(raw.length);
-        for (let i = 0; i < raw.length; ++i) {
-            solution[i] = raw[i].placement;
-        }
-        yield solution;
     }
+    yield* search(0);
+}
+
+function gridNeighbors({ width, height, hasOob }: GridSettings): number[][] {
+    const isBorder = (x: number, y: number) => x === 0 || y === 0 || x === width - 1 || y === height - 1;
+    return Array.from({ length: width * height }, (_, index) => {
+        const x = index % width, y = Math.floor(index / width);
+        const neighbors: number[] = [];
+        for (let d = 0; d < 4; d++) {
+            const nx = x + NEIGHBOR_DXS[d], ny = y + NEIGHBOR_DYS[d];
+            if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+            if (hasOob && isBorder(x, y) && isBorder(nx, ny)) continue;
+            neighbors.push(ny * width + nx);
+        }
+        return neighbors;
+    });
 }
 
 function requirementsAreAdmissible(
@@ -507,138 +353,12 @@ function requirementsAreAdmissible(
     return true;
 }
 
-interface PlacementDetail {
-    outOfBounds: boolean;
-    onCommandLine: boolean;
-    adjacentSameColoredPlacements: Set<number>;
-}
-
-function resolvePlacementDetails(
-    parts: Part[],
-    requirements: Requirement[],
-    grid: Grid
-) {
-    const placementDetails: PlacementDetail[] = new Array(requirements.length);
-    for (let i = 0; i < requirements.length; ++i) {
-        placementDetails[i] = {
-            outOfBounds: false,
-            onCommandLine: false,
-            adjacentSameColoredPlacements: new Set(),
-        };
-    }
-
-    for (let y = 0; y < grid.cells.nrows; ++y) {
-        for (let x = 0; x < grid.cells.ncols; ++x) {
-            const reqIdx = grid.cells[y * grid.cells.ncols + x];
-            if (reqIdx < 0) {
-                continue;
-            }
-            const req = requirements[reqIdx];
-            const part = parts[req.partIndex];
-
-            const placementDetail = placementDetails[reqIdx];
-
-            // Optional admissibility: check if a block has/doesn't have any out of bounds parts.
-            if (
-                grid.hasOob &&
-                (x === 0 ||
-                    y === 0 ||
-                    x === grid.cells.ncols - 1 ||
-                    y === grid.cells.nrows - 1)
-            ) {
-                placementDetail.outOfBounds = true;
-            }
-
-            // Optional admissibility: check if a block is/isn't on the command line.
-            if (y === grid.commandLineRow) {
-                placementDetail.onCommandLine = true;
-            }
-
-            // Optional admissibility: check if same-colored blocks are appropriately touching/not touching.
-            for (let d = 0; d < 4; ++d) {
-                const x2 = x + NEIGHBOR_DXS[d];
-                const y2 = y + NEIGHBOR_DYS[d];
-                if (
-                    x2 < 0 ||
-                    x2 >= grid.cells.ncols ||
-                    y2 < 0 ||
-                    y2 >= grid.cells.nrows
-                ) {
-                    continue;
-                }
-
-                // Ignore touching in out of bounds regions.
-                if (
-                    grid.hasOob &&
-                    (x == 0 ||
-                        y == 0 ||
-                        x == grid.cells.ncols - 1 ||
-                        y == grid.cells.nrows - 1) &&
-                    (x2 == 0 ||
-                        y2 == 0 ||
-                        x2 == grid.cells.ncols - 1 ||
-                        y2 == grid.cells.nrows - 1)
-                ) {
-                    continue;
-                }
-
-                const neigborReqIdx = grid.cells[y2 * grid.cells.ncols + x2];
-                if (neigborReqIdx < 0) {
-                    continue;
-                }
-
-                const neigborReq = requirements[neigborReqIdx];
-                const neighborPart = parts[neigborReq.partIndex];
-
-                if (
-                    neigborReqIdx != reqIdx &&
-                    neighborPart.color === part.color
-                ) {
-                    placementDetail.adjacentSameColoredPlacements.add(
-                        neigborReqIdx
-                    );
-                    break;
-                }
-            }
-        }
-    }
-
-    return placementDetails;
-}
-
-function solutionIsAdmissible(
-    parts: Part[],
-    requirements: Requirement[],
-    grid: Grid
-) {
-    const placementDetails = resolvePlacementDetails(parts, requirements, grid);
-
-    for (let i = 0; i < placementDetails.length; ++i) {
-        const placementDetail = placementDetails[i];
-        const req = requirements[i];
-        const part = parts[req.partIndex];
-
-        const bugLevel =
-            +placementDetail.outOfBounds +
-            +(part.isSolid === !placementDetail.onCommandLine) +
-            placementDetail.adjacentSameColoredPlacements.size;
-
-        if (
-            bugLevel > req.constraint.maxBugLevel ||
-            bugLevel < req.constraint.minBugLevel
-        ) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
 function candidatesForPart(
     part: Part,
     gridSettings: GridSettings,
     constraint: Constraint,
-    spinnable: boolean
+    spinnable: boolean,
+    deduplicate: boolean
 ): Candidate[] {
     const candidates: Candidate[] = [];
     const partMasks =
@@ -651,177 +371,70 @@ function candidatesForPart(
                   { mask: part.compressedMask, compressed: true },
                   { mask: part.uncompressedMask, compressed: false },
               ];
+    const shapes = new Set<string>();
     for (const { mask: partMask, compressed } of partMasks) {
-        for (const {
-            loc,
-            cellIndices,
-            baseBugLevel,
-        } of placementLocationsForMask(
-            partMask,
-            part.isSolid,
-            gridSettings,
-            constraint.onCommandLine,
-            constraint.maxBugLevel,
-            spinnable
-        )) {
-            candidates.push({
-                placement: { loc, compressed },
-                cellIndices,
-                baseBugLevel,
-            });
+        if (!deduplicate) shapes.clear();
+        let mask = partMask;
+        for (let rotation = 0; rotation < (spinnable ? 4 : 1); rotation++) {
+            if (rotation) mask = array2d.rot90(mask);
+            appendPlacements(candidates, shapes, mask, gridSettings, constraint, part.isSolid, compressed, rotation);
         }
     }
     return candidates;
 }
 
-function placementLocationsForMask(
-    mask: array2d.Array2D<boolean>,
-    isSolid: boolean,
-    gridSettings: GridSettings,
-    onCommandLine: boolean | null,
-    maxBugLevel: number,
-    spinnable: boolean
+function appendPlacements(
+    candidates: Candidate[], shapes: Set<string>, mask: array2d.Array2D<boolean>,
+    gridSettings: GridSettings, constraint: Constraint, isSolid: boolean,
+    compressed: boolean, rotation: number
 ) {
-    const locations: {
-        loc: Location;
-        cellIndices: number[];
-        baseBugLevel: number;
-    }[] = [];
-    for (const {
-        position,
-        cellIndices,
-        baseBugLevel,
-    } of placementPositionsForMask(
-        mask,
-        isSolid,
-        gridSettings,
-        onCommandLine,
-        maxBugLevel
-    )) {
-        locations.push({
-            loc: { position, rotation: 0 },
-            cellIndices,
-            baseBugLevel,
-        });
+    // Translate only occupied cells. The mask includes empty padding so its
+    // origin can be negative, and the selected grid can be smaller than the mask.
+    const { width, height, hasOob, commandLineRow } = gridSettings;
+    const offsets: Position[] = [];
+    let left = mask.ncols, right = 0, top = mask.nrows, bottom = 0;
+    for (let i = 0; i < mask.length; i++) {
+        if (!mask[i]) continue;
+        const x = i % mask.ncols, y = Math.floor(i / mask.ncols);
+        offsets.push({ x, y });
+        left = Math.min(left, x);
+        right = Math.max(right, x);
+        top = Math.min(top, y);
+        bottom = Math.max(bottom, y);
     }
-
-    if (spinnable) {
-        const knownMasks = new Set();
-        knownMasks.add(encodeMaskToString(trim(mask)));
-
-        for (let i = 1; i < 4; ++i) {
-            mask = array2d.rot90(mask);
-            const knownMask = encodeMaskToString(trim(mask));
-            if (knownMasks.has(knownMask)) {
-                break;
-            }
-            knownMasks.add(knownMask);
-
-            for (const {
-                position,
-                cellIndices,
-                baseBugLevel,
-            } of placementPositionsForMask(
-                mask,
-                isSolid,
-                gridSettings,
-                onCommandLine,
-                maxBugLevel
-            )) {
-                locations.push({
-                    loc: { position, rotation: i },
-                    cellIndices,
-                    baseBugLevel,
-                });
-            }
-        }
-    }
-
-    return locations;
-}
-
-function placementPositionsForMask(
-    mask: array2d.Array2D<boolean>,
-    isSolid: boolean,
-    gridSettings: GridSettings,
-    onCommandLine: boolean | null,
-    maxBugLevel: number
-) {
-    const positions: {
-        position: Position;
-        cellIndices: number[];
-        baseBugLevel: number;
-    }[] = [];
-
-    const grid = new Grid(gridSettings);
-    const ncols = grid.cells.ncols;
-    const nrows = grid.cells.nrows;
-
-    for (let y = -mask.nrows + 1; y < mask.nrows; ++y) {
-        for (let x = -mask.ncols + 1; x < mask.ncols; ++x) {
-            const pos = { x, y };
-            if (!grid.canPlace(mask, pos)) {
-                continue;
-            }
-            grid.placeNoCheck(mask, pos, 0);
-
-            // Collect the grid cells this placement covers, restoring the grid to empty as we go.
+    if (!offsets.length) return;
+    // Rotating a symmetric part may move the padding but not its shape.
+    const shape = offsets.map(({ x, y }) => (y - top) * (right - left + 1) + x - left);
+    const key = [right - left + 1, ...shape].join(",");
+    if (shapes.has(key)) return;
+    shapes.add(key);
+    const { onCommandLine, maxBugLevel } = constraint;
+    for (let y = 0 - top; y < height - bottom; y++) {
+        nextPosition: for (let x = 0 - left; x < width - right; x++) {
             const cellIndices: number[] = [];
-            for (let i = 0; i < grid.cells.length; ++i) {
-                if (grid.cells[i] === 0) {
-                    cellIndices.push(i);
-                    grid.cells[i] = Cell.Empty;
+            let outOfBounds = false, interior = false, placedOnCommandLine = false;
+            for (const offset of offsets) {
+                const px = x + offset.x, py = y + offset.y;
+                if (hasOob) {
+                    const borderX = px === 0 || px === width - 1;
+                    const borderY = py === 0 || py === height - 1;
+                    if (borderX && borderY) continue nextPosition;
+                    if (borderX || borderY) outOfBounds = true;
+                    else interior = true;
                 }
+                if (py === commandLineRow) placedOnCommandLine = true;
+                cellIndices.push(py * width + px);
             }
-
-            let outOfBounds = false;
-            let placedOnCommandLine = false;
-            let isAllOob = true;
-            for (const idx of cellIndices) {
-                const cellX = idx % ncols;
-                const cellY = (idx - cellX) / ncols;
-                if (
-                    cellX === 0 ||
-                    cellY === 0 ||
-                    cellX === ncols - 1 ||
-                    cellY === nrows - 1
-                ) {
-                    // Optional admissibility: check if the block is appropriately in/out of bounds.
-                    if (grid.hasOob) {
-                        outOfBounds = true;
-                    }
-                } else {
-                    isAllOob = false;
-                }
-
-                // Optional admissibility: check if the block is appropriately on/off the command line.
-                if (cellY === grid.commandLineRow) {
-                    placedOnCommandLine = true;
-                }
-            }
-
-            // Mandatory admissibility: ensure not everything is out of bounds.
-            if (grid.hasOob && isAllOob) {
-                continue;
-            }
-
-            if (onCommandLine !== null && onCommandLine !== placedOnCommandLine) {
-                continue;
-            }
-
-            // It is not possible to tell if the bug level is less than the minimum bug level, because we might see more bugs later due to adjacent colors.
-            // So here, we only check if we have too many bugs.
-            const baseBugLevel =
-                +outOfBounds + +(isSolid === !placedOnCommandLine);
-            if (baseBugLevel > maxBugLevel) {
-                continue;
-            }
-
-            positions.push({ position: pos, cellIndices, baseBugLevel });
+            if (hasOob && !interior) continue;
+            if (onCommandLine !== null && onCommandLine !== placedOnCommandLine) continue;
+            const baseBugLevel = +outOfBounds + +(isSolid !== placedOnCommandLine);
+            if (baseBugLevel > maxBugLevel) continue;
+            candidates.push({
+                placement: { loc: { position: { x, y }, rotation }, compressed },
+                cellIndices, onCommandLine: placedOnCommandLine, baseBugLevel,
+            });
         }
     }
-
-    return positions;
 }
 
 export function placeAll(
@@ -856,12 +469,30 @@ export function placeAll(
 export function meetsPlacementBugConstraints(
     parts: Part[], requirements: Requirement[], placements: Placement[], settings: GridSettings
 ): boolean {
-    const grid = new Grid(settings);
     const cells = placeAll(parts, requirements, placements, settings);
-    for (let i = 0; i < cells.length; i++) {
-        if (cells[i] !== null) grid.cells[i] = cells[i]!;
+    const neighbors = gridNeighbors(settings);
+    const details = requirements.map(req => ({
+        part: parts[req.partIndex], onLine: false, outOfBounds: false, adjacent: new Set<number>(),
+    }));
+    for (let index = 0; index < cells.length; index++) {
+        const i = cells[index];
+        if (i === null) continue;
+        const detail = details[i];
+        const x = index % settings.width, y = Math.floor(index / settings.width);
+        if (y === settings.commandLineRow) detail.onLine = true;
+        if (settings.hasOob && (x === 0 || y === 0 || x === settings.width - 1 || y === settings.height - 1)) {
+            detail.outOfBounds = true;
+        }
+        for (const other of neighbors[index]) {
+            const j = cells[other];
+            if (j !== null && j !== i && details[j].part.color === detail.part.color) detail.adjacent.add(j);
+        }
     }
-    return solutionIsAdmissible(parts, requirements, grid);
+    return details.every(({ part, onLine, outOfBounds, adjacent }, i) => {
+        const level = +outOfBounds + +(part.isSolid !== onLine) + adjacent.size;
+        const { minBugLevel, maxBugLevel } = requirements[i].constraint;
+        return level >= minBugLevel && level <= maxBugLevel;
+    });
 }
 
 /** Validate an imported layout before reusing it; unlike placeAll, reject overlaps and clipping. */
