@@ -1,7 +1,7 @@
 import { bugMatchesRule, getBugRule, getCardBugType, PANEL_BUG_TYPES } from "./panel-effects";
 import { colorCompatibility } from "./compatibility";
 import { analyzeSolutionBugs, BuildStats, computeBuildStats, computePlacedBuildStats, getPartEffect, getPartBugTypes, isNonBattleProgram, isSolutionAcceptable, normalizeBugType } from "./effects";
-import { computeDeckStats, getModCard, getModCards } from "./modcards";
+import { computeDeckStats, DeckStats, isDeckLegal, getModCard, getModCards } from "./modcards";
 import { BUSTER_STATS, BugTolerance, getBusterMinimums, getMaxAllowedBugLevel, isBugAllowedTolerance, DEFAULT_BUG_POLICY, makeGridSettings } from "./problem";
 import { Requirement, placeAll, solve } from "./solver";
 import { buildPreferOffLineReqs, cardSpecConstraintsPossible, busterMinimumsPossible, soulTimeMinimumPossible, doesBuildSatisfyConstraints, matchMovePanel, OptimizeOptions, OptimizeResult, partSuppliesRequiredPanelOrBug, removeRedundantAbilityParts, requirementsUnderPolicy, shouldLockSolidOnCommandLine } from "./optimizer";
@@ -52,10 +52,20 @@ export function findFeasibleBuild(
     const providesRequiredBug = (partIndex: number) =>
         getPartBugTypes(data.gameId, data.partMetas[partIndex].id)
             .some(type => requiredBugKeys.some(key => bugMatchesRule(normalizePartBug(type), normalizeBugType(key))));
+    // Each card extension creates a new array. Adding an NC part keeps it.
+    const decks = new WeakMap<string[], DeckStats>();
+    const deckFor = (cards: string[]) => {
+        let deck = decks.get(cards);
+        if (!deck) {
+            deck = computeDeckStats(cards, data.gameId);
+            decks.set(cards, deck);
+        }
+        return deck;
+    };
     const cardBugs = (cards: string[]): Set<string> => {
         const supplied = new Set<string>();
         if (cards.length === 0 || requiredBugKeys.length === 0) return supplied;
-        for (const entry of computeDeckStats(cards, data.gameId).activeBugs) {
+        for (const entry of deckFor(cards).activeBugs) {
             const card = getModCard(entry.sourceCardId, data.gameId);
             const type = getCardBugType(entry.sourceCardId, entry.bug.type, card?.movePanel, entry.bug.level);
             for (const key of requiredBugKeys) {
@@ -176,7 +186,7 @@ export function findFeasibleBuild(
         new Set(requirements.map(r => data.parts[r.partIndex].color)).size;
     const hasBugStopFor = (requirements: Requirement[]) => requirements.some(isBugStop);
     const statsFor = (requirements: Requirement[], cards: string[]) => computeBuildStats(data.gameId,
-        requirements.map(r => data.partMetas[r.partIndex].id), cards, problem.baseHp ?? 1000);
+        requirements.map(r => data.partMetas[r.partIndex].id), cards, problem.baseHp ?? 1000, deckFor(cards));
     const bugsFor = (requirements: Requirement[], cards: string[]): Set<string> => {
         const supplied = cardBugs(cards);
         for (const key of requiredBugKeys) {
@@ -201,8 +211,8 @@ export function findFeasibleBuild(
     }
     function visit(state: State): OptimizeResult | null {
         if (shouldStop() || state.occupied > capacity) return null;
-        const deck = computeDeckStats(state.cards, data.gameId);
-        if (deck.isOverCapacity || deck.hasSlotConflict) return null;
+        const deck = deckFor(state.cards);
+        if (!isDeckLegal(deck)) return null;
         if (colorCompatibility(data, { ...problem, requirements: state.requirements }).error) return null;
         if (data.gameId !== "bn3" && state.colorCount > 6) return null;
         const key = JSON.stringify([[...state.added].sort((a, b) => a - b), state.cards]);
@@ -212,14 +222,15 @@ export function findFeasibleBuild(
         const missing = goals.filter(goal => !goal.satisfied(state));
         if (missing.length === 0) {
             const reqs = requirementsUnderPolicy(data, state.requirements, policy,
-                constraints?.forbiddenBugs ?? [], constraints?.bugRules, state.cards, constraints?.allowSupportBugGlitch);
+                constraints?.forbiddenBugs ?? [], constraints?.bugRules, state.cards, constraints?.allowSupportBugGlitch, deck);
             const preferOffLine = buildPreferOffLineReqs(data, reqs, constraints?.requiredAbilities);
             for (const solution of solve(data.parts, reqs, grid, problem.spinnableColors, shouldStop, true, options.onSearchWork ? () => options.onSearchWork!("placement") : undefined, true, preferOffLine)) {
                 if (shouldStop()) return null;
+                const cells = placeAll(data.parts, state.requirements, solution, grid);
                 const stats = computePlacedBuildStats(data.gameId, data.partMetas, state.requirements,
-                    placeAll(data.parts, state.requirements, solution, grid), grid, state.cards, problem.baseHp ?? 1000);
+                    cells, grid, state.cards, problem.baseHp ?? 1000, deck);
                 const analysis = analyzeSolutionBugs(data.gameId, data.partMetas, state.requirements,
-                    placeAll(data.parts, state.requirements, solution, grid), grid, "en", state.cards);
+                    cells, grid, "en", state.cards, deck);
                 if (!isSolutionAcceptable(analysis, policy, constraints?.forbiddenBugs, constraints?.bugRules,
                         constraints?.allowSupportBugGlitch) ||
                     !doesBuildSatisfyConstraints(stats, analysis, constraints, data.gameId)) continue;
@@ -242,8 +253,8 @@ export function findFeasibleBuild(
         const choices: Choice[] = [];
         const currentCovered = goals.filter(g => g.satisfied(state)).length;
         const consider = (next: State, cost: number, nonBattleDirectBug: boolean, nonBattleColorFiller: boolean) => {
-            const nextDeck = computeDeckStats(next.cards, data.gameId);
-            if (nextDeck.isOverCapacity || nextDeck.hasSlotConflict) return;
+            const nextDeck = deckFor(next.cards);
+            if (!isDeckLegal(nextDeck)) return;
             if (!missing.some(g => g.advances(state, next)) && missing.length > 0) return;
             choices.push({
                 state: next,
@@ -308,6 +319,8 @@ export function findFeasibleBuild(
         for (const card of availableCards) {
             if (shouldStop()) return null;
             if (missing.length === 0 && card.repairs.length === 0) continue;
+            if (data.gameId !== "bn4" && deck.totalMb + card.mb > 80) continue;
+            if (data.gameId === "bn6" && state.cards.some(id => getModCard(id, "bn6")?.cardNo === card.cardNo)) continue;
             const cards = [...state.cards, card.id];
             consider({
                 ...state,

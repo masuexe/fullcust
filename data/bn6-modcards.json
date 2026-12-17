@@ -385,7 +385,7 @@
       "GigaFolder +1"
     ],
     "negRaw": [
-      "Bug: Custom HP Bug LV3",
+      "Bug: Custom HP Bug LV2",
       "B PwrAtk: ChargeShot"
     ],
     "stats": {
@@ -397,18 +397,18 @@
     "disabledAbilities": [],
     "bugs": [
       {
-        "raw": "Custom HP Bug LV3",
+        "raw": "Custom HP Bug LV2",
         "type": "customHp",
-        "level": 3,
+        "level": 2,
         "name": {
-          "en": "Custom HP Bug LV3",
-          "ja": "カスタムHPバグ LV3",
-          "zh": "改装 HP BUG LV3"
+          "en": "Custom HP Bug LV2",
+          "ja": "カスタムHPバグ LV2",
+          "zh": "改装 HP BUG LV2"
         },
         "description": {
-          "en": "Drains 1 HP every 10 frames while in the Custom Screen.",
-          "ja": "カスタム画面で10フレーム毎にHPが1減少します。",
-          "zh": "在改装视窗中每 10 帧扣减 1 HP。"
+          "en": "Drains 1 HP every 30 frames while in the Custom Screen.",
+          "ja": "カスタム画面で30フレーム毎にHPが1減少します。",
+          "zh": "在改装视窗中每 30 帧扣减 1 HP。"
         }
       }
     ],
@@ -1282,7 +1282,7 @@
       "B+Left: Reflect"
     ],
     "negRaw": [
-      "Bug: Custom HP Bug LV3"
+      "Bug: Custom HP Bug LV2"
     ],
     "stats": {
       "hpPercent": 10,
@@ -1292,18 +1292,18 @@
     "disabledAbilities": [],
     "bugs": [
       {
-        "raw": "Custom HP Bug LV3",
+        "raw": "Custom HP Bug LV2",
         "type": "customHp",
-        "level": 3,
+        "level": 2,
         "name": {
-          "en": "Custom HP Bug LV3",
-          "ja": "カスタムHPバグ LV3",
-          "zh": "改装 HP BUG LV3"
+          "en": "Custom HP Bug LV2",
+          "ja": "カスタムHPバグ LV2",
+          "zh": "改装 HP BUG LV2"
         },
         "description": {
-          "en": "Drains 1 HP every 10 frames while in the Custom Screen.",
-          "ja": "カスタム画面で10フレーム毎にHPが1減少します。",
-          "zh": "在改装视窗中每 10 帧扣减 1 HP。"
+          "en": "Drains 1 HP every 30 frames while in the Custom Screen.",
+          "ja": "カスタム画面で30フレーム毎にHPが1減少します。",
+          "zh": "在改装视窗中每 30 帧扣减 1 HP。"
         }
       }
     ],
@@ -2206,7 +2206,7 @@
       "ON: Chip Recovery (40 HP)"
     ],
     "negRaw": [
-      "Bug: Custom HP Bug LV3"
+      "Bug: Custom HP Bug LV1"
     ],
     "stats": {
       "megaFolder": 1
@@ -2215,18 +2215,18 @@
     "disabledAbilities": [],
     "bugs": [
       {
-        "raw": "Custom HP Bug LV3",
+        "raw": "Custom HP Bug LV1",
         "type": "customHp",
-        "level": 3,
+        "level": 1,
         "name": {
-          "en": "Custom HP Bug LV3",
-          "ja": "カスタムHPバグ LV3",
-          "zh": "改装 HP BUG LV3"
+          "en": "Custom HP Bug LV1",
+          "ja": "カスタムHPバグ LV1",
+          "zh": "改装 HP BUG LV1"
         },
         "description": {
-          "en": "Drains 1 HP every 10 frames while in the Custom Screen.",
-          "ja": "カスタム画面で10フレーム毎にHPが1減少します。",
-          "zh": "在改装视窗中每 10 帧扣减 1 HP。"
+          "en": "Drains 1 HP every 40 frames while in the Custom Screen.",
+          "ja": "カスタム画面で40フレーム毎にHPが1減少します。",
+          "zh": "在改装视窗中每 40 帧扣减 1 HP。"
         }
       }
     ],
@@ -2919,9 +2919,9 @@
           "zh": "改装 HP BUG LV1"
         },
         "description": {
-          "en": "HP drains while the Custom Screen is open (Lv1).",
-          "ja": "カスタム画面内でHPが継続減少します（Lv1）。",
-          "zh": "停留在选卡画面时持续掉血（Lv1）。"
+          "en": "Drains 1 HP every 40 frames while in the Custom Screen.",
+          "ja": "カスタム画面で40フレーム毎にHPが1減少します。",
+          "zh": "在改装视窗中每 40 帧扣减 1 HP。"
         }
       }
     ],
@@ -3681,7 +3681,7 @@
       "ON: SuperArmor"
     ],
     "negRaw": [
-      "Bug: Custom HP Bug LV3"
+      "Bug: Custom HP Bug LV2"
     ],
     "stats": {
       "hp": 600,
@@ -3694,18 +3694,18 @@
     "disabledAbilities": [],
     "bugs": [
       {
-        "raw": "Custom HP Bug LV3",
+        "raw": "Custom HP Bug LV2",
         "type": "customHp",
-        "level": 3,
+        "level": 2,
         "name": {
-          "en": "Custom HP Bug LV3",
-          "ja": "カスタムHPバグ LV3",
-          "zh": "改装 HP BUG LV3"
+          "en": "Custom HP Bug LV2",
+          "ja": "カスタムHPバグ LV2",
+          "zh": "改装 HP BUG LV2"
         },
         "description": {
-          "en": "Drains 1 HP every 10 frames while in the Custom Screen.",
-          "ja": "カスタム画面で10フレーム毎にHPが1減少します。",
-          "zh": "在改装视窗中每 10 帧扣减 1 HP。"
+          "en": "Drains 1 HP every 30 frames while in the Custom Screen.",
+          "ja": "カスタム画面で30フレーム毎にHPが1減少します。",
+          "zh": "在改装视窗中每 30 帧扣减 1 HP。"
         }
       }
     ],

@@ -1,6 +1,6 @@
 import type { Data } from "./game-data";
 import { computeBuildStats, getActivePartIds } from "./effects";
-import { getModCard } from "./modcards";
+import { bn6CardMatchesVariant, computeDeckStats, getModCard, isDeckLegal } from "./modcards";
 import type { Problem } from "./problem";
 import { placeAll, type Solution } from "./solver";
 
@@ -242,6 +242,13 @@ export function buildGbaSave(options: BuildSaveOptions): Uint8Array {
     const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
 
     const gameId = edition.gameId;
+    if (gameId === "bn6") {
+        const cards = problem.modCards ?? [];
+        if (!isDeckLegal(computeDeckStats(cards, gameId))) throw new Error("BN6 requires distinct patch cards within 80 MB.");
+        if (cards.some(id => !getModCard(id, gameId) || !bn6CardMatchesVariant(id, edition.variant))) {
+            throw new Error("Unsupported patch card for this BN6 edition.");
+        }
+    }
     const isJp = edition.romType === "JP";
 
     // Templates contain native WRAM, unlike Tango's internal US-canonicalized buffer.

@@ -122,7 +122,7 @@ test("small exhaustive searches match an independent enumeration including repea
 test("card enumeration preserves both loading orders, capacity, and slot restrictions", () => {
     const cards = [{ id: "a", mb: 30, slot: "0A" }, { id: "b", mb: 40, slot: "0A" }, { id: "c", mb: 60, slot: "0B" }];
     const decks = [...enumerateCardDecks(cards, "bn6")];
-    assert.deepEqual(decks, [[], ["a"], ["a", "a"], ["a", "b"], ["b"], ["b", "a"], ["b", "b"], ["c"]]);
+    assert.deepEqual(decks, [[], ["a"], ["a", "b"], ["b"], ["b", "a"], ["c"]]);
     const slots = [...enumerateCardDecks(cards, "bn4")];
     assert.ok(slots.some(ids => ids.join() === "a,c"));
     assert.ok(slots.some(ids => ids.join() === "c,a"));

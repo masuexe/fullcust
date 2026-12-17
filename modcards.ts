@@ -77,6 +77,11 @@ export const BN4_MOD_CARDS_MAP = new Map<string, ModCard>(
 export const BN6_MAX_MOD_MB = 80;
 export const BN5_MAX_MOD_MB = 80;
 
+// JP EXE6 slot +0x1F writes a single on-hit status to NaviStats +0x16.
+export function isBn6HitStatus(type: string): boolean {
+    return type === "damageHp" || type === "damageConfusion" || type === "damageBlind";
+}
+
 /** Match the actual repaired effect, rather than every name containing "damage". */
 export function repairsBugType(repair: string, type: string): boolean {
     const name = repair.toLowerCase();
@@ -116,7 +121,31 @@ export function getCardDisplayName(card: ModCard, lang: Lang): string {
     return card.name;
 }
 
+// The save stores only the number. The ROM edition selects the effect of 117.
+export function bn6CardMatchesVariant(id: string, variant: string): boolean {
+    if (id === "136-D001-G") return variant === "gregar";
+    if (id === "136-D001-F") return variant === "falzar";
+    return true;
+}
+
+// JP EXE6 install routine 0x08141868. Both BassCross editions are card 117.
+export function hasDuplicateBn6Card(ids: readonly string[]): boolean {
+    const seen = new Set<number>();
+    for (const id of ids) {
+        const card = getModCard(id, "bn6");
+        if (!card) continue;
+        if (seen.has(card.cardNo)) return true;
+        seen.add(card.cardNo);
+    }
+    return false;
+}
+
+export function isDeckLegal(deck: DeckStats): boolean {
+    return !deck.isOverCapacity && !deck.hasSlotConflict && !deck.hasDuplicateCard;
+}
+
 export interface DeckStats {
+    hasDuplicateCard: boolean;
     totalMb: number;
     isOverCapacity: boolean;
     slotsUsed?: string[];
@@ -304,8 +333,16 @@ export function computeDeckStats(cardIds: string[], gameId: string = "bn6"): Dec
                             const entryType = getCardBugType(entry.sourceCardId, entry.bug.type, entryCard?.movePanel, entry.bug.level);
                             return entryType !== "buster" && entryType !== "busterCharge";
                         }
+                        if (gameId === "bn6" && isBn6HitStatus(b.type)) return !isBn6HitStatus(entry.bug.type);
                         return entry.bug.type !== b.type;
                     });
+                }
+                // The final HP-drain slot is applied once to NaviCust. A later
+                // positive value replaces a zero (repair) and adds to the NC level.
+                if (gameId === "bn6" && (b.type === "battleHp" || b.type === "customHp")) {
+                    for (const repair of repairedBugsSet) {
+                        if (repairsBugType(repair, b.type)) repairedBugsSet.delete(repair);
+                    }
                 }
                 deckBugs.push({
                     sourceCardId: card.id,
@@ -347,6 +384,7 @@ export function computeDeckStats(cardIds: string[], gameId: string = "bn6"): Dec
     return {
         totalMb,
         isOverCapacity,
+        hasDuplicateCard: gameId === "bn6" && hasDuplicateBn6Card(cardIds),
         slotsUsed,
         hasSlotConflict,
         soul,

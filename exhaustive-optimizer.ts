@@ -1,14 +1,15 @@
-import type { BugTolerance } from "./problem";
+import type { BugTolerance, BuildConstraints } from "./problem";
 import { colorCompatibility } from "./compatibility";
 import { analyzeSolutionBugs, computeBuildStats, computePlacedBuildStats, getPartEffect, isNonBattleProgram, isSolutionAcceptable } from "./effects";
-import { computeDeckStats, getModCards, ModCard } from "./modcards";
+import { computeDeckStats, DeckStats, isDeckLegal, getModCards, ModCard } from "./modcards";
 import { BUSTER_STATS, getBusterMinimums, DEFAULT_BUG_POLICY, makeGridSettings } from "./problem";
 import { placeAll, Requirement, solve } from "./solver";
 import {
     doesBuildSatisfyConstraints, compareBuildStats, haveSameBuildEffects, getCandidateFillerParts,
     OptimizeOptions, OptimizeResult, requirementsUnderPolicy,
     occupiedBuildCells, removeRedundantAbilityParts,
-    cardSpecConstraintsPossible,
+    cardSpecConstraintsPossible, isBodyAllowed, isGaugeAllowed, isSpecialMoveAllowed, isBLeftAllowed,
+    isBButtonAllowed, isChargeAdditionAllowed, isBusterAdditionAllowed,
     busterMinimumsPossible,
     soulTimeMinimumPossible,
     shouldLockSolidOnCommandLine,
@@ -28,30 +29,138 @@ export interface ExhaustiveOptions extends Omit<OptimizeOptions, "timeoutMs" | "
     initialBest?: OptimizeResult | null;
 }
 
-// Order matters: later cards can repair bugs or overwrite earlier properties.
-// Enumerate every legal ordered deck, including subsets, without filtering cards
-// individually by bugs (a later repair can make such a deck legal).
+// A swap is safe for every starting NC layout only when the cards write
+// disjoint slots. Treat all bug writes/repairs as interacting, and group
+// writes that use different names for the same underlying register.
+function cardWrites(card: ModCard): Set<string> {
+    const writes = new Set<string>();
+    for (const key of Object.keys(card.stats)) {
+        writes.add(key === "hpPercent" ? "hp" : key === "attackMult" ? "attack" : key);
+    }
+    for (const key of ["body", "gauge", "bButton", "bPwrAtk", "bLeft", "busterAddition",
+        "chargeAddition", "tripleBuster", "soul"] as const) {
+        if (card[key] !== undefined) writes.add(key);
+    }
+    if (card.disabledBLeft) writes.add("bLeft");
+    if (card.disabledChargeAddition) writes.add("chargeAddition");
+    if (card.disabledBusterAddition) writes.add("busterAddition");
+    if (card.bugs.length || card.repairs.length || card.movePanel) writes.add("bugs");
+    if (card.abilities.length || card.disabledAbilities.length || card.chipRecovery !== undefined ||
+        card.disabledChipRecovery || card.firstBarrier !== undefined) writes.add("abilities");
+    return writes;
+}
+
+// A card can supply multiple goals. Find the cheapest way to cover each
+// subset, ignoring overwrites and conflicts to obtain safe lower bounds.
+function cardGoalBounds(cards: ModCard[], constraints: BuildConstraints) {
+    const writers: ((card: ModCard) => boolean)[] = [];
+    if (constraints.minChipRecovery) writers.push(c => (c.chipRecovery ?? 0) >= constraints.minChipRecovery!);
+    if (!isBodyAllowed(undefined, constraints)) writers.push(c => isBodyAllowed(c.body, constraints));
+    if (!isGaugeAllowed(undefined, constraints)) writers.push(c => isGaugeAllowed(c.gauge, constraints));
+    if (!isSpecialMoveAllowed(undefined, constraints)) writers.push(c => isSpecialMoveAllowed(c.bPwrAtk, constraints));
+    if (!isBLeftAllowed(undefined, constraints)) writers.push(c => isBLeftAllowed(c.bLeft, constraints));
+    if (!isBButtonAllowed(undefined, constraints)) writers.push(c => isBButtonAllowed(c.bButton, constraints));
+    if (!isChargeAdditionAllowed(undefined, constraints)) writers.push(c => isChargeAdditionAllowed(c.chargeAddition, constraints));
+    if (!isBusterAdditionAllowed(undefined, constraints)) writers.push(c => isBusterAdditionAllowed(c.busterAddition, constraints));
+    if (constraints.requireGlitch100ChargeAddition) {
+        writers.push(c => c.bPwrAtk?.toLowerCase() === "chargeshot");
+        writers.push(c => Boolean(c.chargeAddition));
+    }
+    const coverage = cards.map(c => writers.reduce((mask, matches, i) => matches(c) ? mask | (1 << i) : mask, 0));
+    const all = (1 << writers.length) - 1;
+    const cost = [0], count = [0];
+    for (let mask = 1; mask <= all; mask++) {
+        cost[mask] = count[mask] = Infinity;
+        for (let i = 0; i < cards.length; i++) {
+            const rest = mask & ~coverage[i];
+            if (rest === mask) continue;
+            cost[mask] = Math.min(cost[mask], cards[i].mb + cost[rest]);
+            count[mask] = Math.min(count[mask], 1 + count[rest]);
+        }
+    }
+    return { coverage, all, cost, count };
+}
+
+// Reuse the card catalog analysis across all iterative deepening passes.
+function prepareCardSearch(cards: ModCard[], gameId: string, optimizeFor?: BuildConstraints) {
+    const unique = gameId === "bn6";
+    const byMb = [...cards].sort((a, b) => a.mb - b.mb);
+    if (gameId !== "bn4" && byMb.length && byMb[0].mb <= 0) throw new Error("MB-based cards must have positive sizes");
+    const goals = cardGoalBounds(cards, gameId !== "bn4" && optimizeFor ? optimizeFor : {});
+    const writes = unique && optimizeFor ? cards.map(cardWrites) : [];
+    const independent = writes.map(a => writes.map(b => {
+        for (const slot of a) if (b.has(slot)) return false;
+        return true;
+    }));
+    return { cards, gameId, unique, byMb, goals, independent };
+}
+
+// Raw enumeration keeps every legal loading order. Exhaustive optimization
+// additionally skips interchangeable orders and impossible card-only goals.
 export function* enumerateCardDecks(
-    cards: ModCard[], gameId: string, length?: number, shouldStop: () => boolean = () => false
+    cards: ModCard[], gameId: string, length?: number, shouldStop: () => boolean = () => false,
+    optimizeFor?: BuildConstraints
 ): Generator<string[]> {
+    if (shouldStop()) return;
+    yield* enumeratePreparedDecks(prepareCardSearch(cards, gameId, optimizeFor), length, shouldStop);
+}
+
+function* enumeratePreparedDecks(
+    search: ReturnType<typeof prepareCardSearch>, length: number | undefined, shouldStop: () => boolean
+): Generator<string[]> {
+    const { cards, gameId, unique, byMb, goals, independent } = search;
     const chosen: ModCard[] = [];
     const slots = new Set<string>();
-    function* visit(mb: number): Generator<string[]> {
+    const installed = new Set<number | string>();
+    const order: number[] = [];
+
+    function* visit(mb: number, missing: number): Generator<string[]> {
         if (shouldStop()) return;
-        if (length === undefined || chosen.length === length) yield chosen.map(c => c.id);
-        if (chosen.length === length) return;
-        for (const card of cards) {
+        const remaining = length === undefined ? Infinity : length - chosen.length;
+        if (missing && (mb + goals.cost[missing] > 80 || goals.count[missing] > remaining)) return;
+        if (gameId !== "bn4" && length !== undefined) {
+            // Lower bound for filling the remaining positions, even if the
+            // cheapest cards conflict with the eventual ability requirements.
+            let cost = 0;
+            if (unique) {
+                let needed = remaining;
+                for (const card of byMb) {
+                    if (!needed) break;
+                    if (installed.has(card.cardNo ?? card.id)) continue;
+                    cost += card.mb;
+                    if (mb + cost > 80) return;
+                    needed--;
+                }
+                if (needed) return;
+            } else if (remaining && (!byMb.length || mb + remaining * byMb[0].mb > 80)) return;
+        }
+        if (!missing && (length === undefined || !remaining)) yield chosen.map(c => c.id);
+        if (!remaining) return;
+        nextCard: for (let i = 0; i < cards.length; i++) {
             if (shouldStop()) return;
-            if (gameId !== "bn4" && card.mb <= 0) throw new Error("MB-based cards must have positive sizes");
+            const card = cards[i];
             if (gameId === "bn4" ? chosen.length >= 5 || (card.slot && slots.has(card.slot)) : mb + card.mb > 80) continue;
+            const number = card.cardNo ?? card.id;
+            if (unique && installed.has(number)) continue;
+            if (independent.length) {
+                // If this card can slide left past a larger index using only
+                // independent swaps, the earlier order already covers it.
+                for (let j = order.length - 1; j >= 0 && independent[i][order[j]]; j--) {
+                    if (order[j] > i) continue nextCard;
+                }
+            }
             chosen.push(card);
+            order.push(i);
+            if (unique) installed.add(number);
             if (card.slot) slots.add(card.slot);
-            yield* visit(mb + card.mb);
+            yield* visit(mb + card.mb, missing & ~goals.coverage[i]);
             if (card.slot) slots.delete(card.slot);
+            if (unique) installed.delete(number);
+            order.pop();
             chosen.pop();
         }
     }
-    yield* visit(0);
+    yield* visit(0, goals.all);
 }
 
 /** Complete search of NC multisets, all compression choices, layouts and card orders.
@@ -68,7 +177,7 @@ export function searchBuilds(options: ExhaustiveOptions): SearchProgress & { com
     const minimums = getBusterMinimums(constraints);
     const initial = options.initialBest ? removeRedundantAbilityParts(options, options.initialBest) : null;
     const initialDeck = initial ? computeDeckStats(initial.problem.modCards ?? [], data.gameId) : null;
-    const validInitial = initial && !initialDeck?.isOverCapacity && !initialDeck?.hasSlotConflict &&
+    const validInitial = initial && initialDeck && isDeckLegal(initialDeck) &&
         !colorCompatibility(data, initial.problem).error &&
         isSolutionAcceptable(initial.analysis, policy, forbidden, constraints?.bugRules,
             constraints?.allowSupportBugGlitch) &&
@@ -164,6 +273,7 @@ export function searchBuilds(options: ExhaustiveOptions): SearchProgress & { com
     const maxAdded = Math.max(0, Math.floor((capacity - coreCells) / smallestPart));
     const autoCards = data.gameId !== "bn3" && modCardMode === "auto";
     const cards = autoCards ? getModCards(data.gameId) : [];
+    const cardSearch = autoCards ? prepareCardSearch(cards, data.gameId, constraints ?? {}) : undefined;
     const maxCards = cards.length === 0 ? 0 : data.gameId === "bn4" ? 5 :
         Math.floor(80 / Math.min(...cards.map(card => card.mb)));
     // Card bugs of a complete deck are final: a later card has already
@@ -174,21 +284,22 @@ export function searchBuilds(options: ExhaustiveOptions): SearchProgress & { com
     const deckRules = ruleMap && Object.fromEntries(Object.entries(ruleMap)
         .map(([key, tolerance]) => [key, tolerance === "required" ? "allowed_any" : tolerance]));
 
-    function searchDeck(modCards: string[], additions: number): void {
-        if (stopped()) return;
-        options.onSearchWork?.("candidate");
+    // Cache the card-only checks across NC depths. Keep the first small
+    // decks hot without retaining the entire combinatorial search space.
+    const prepared = new Map<string, DeckStats | null>();
+    function prepareDeck(modCards: string[]): DeckStats | null {
         const deck = computeDeckStats(modCards, data.gameId);
-        if (deck.isOverCapacity || deck.hasSlotConflict || (data.gameId === "bn4" && modCards.length > 5)) return;
+        if (!isDeckLegal(deck)) return null;
         // NC cannot change card-only properties. Ability and bug constraints are
         // deliberately excluded here because added NC parts can still satisfy them.
         const cardConstraints = { ...constraints, requiredAbilities: undefined, requiredMaxBusterStats: undefined, minBusterStats: undefined, minCustom: undefined, minSoulTime: undefined,
             minMegaFolder: undefined, minGigaFolder: undefined,
             bugRules: undefined, forbiddenBugs: undefined, allowedMovePanels: undefined };
         const emptyAnalysis = analyzeSolutionBugs(data.gameId, data.partMetas, [],
-            new Array(grid.height * grid.width).fill(null), grid, "en", modCards);
-        const deckStats = computeBuildStats(data.gameId, [], modCards, problem.baseHp ?? 1000);
-        if (!doesBuildSatisfyConstraints(deckStats, emptyAnalysis, cardConstraints, data.gameId)) return;
-        if (data.gameId === "bn5" && constraints?.minSoulTime !== undefined && (deckStats.soulTime ?? 3) + 4 < constraints.minSoulTime) return;
+            new Array(grid.height * grid.width).fill(null), grid, "en", modCards, deck);
+        const deckStats = computeBuildStats(data.gameId, [], modCards, problem.baseHp ?? 1000, deck);
+        if (!doesBuildSatisfyConstraints(deckStats, emptyAnalysis, cardConstraints, data.gameId)) return null;
+        if (data.gameId === "bn5" && constraints?.minSoulTime !== undefined && (deckStats.soulTime ?? 3) + 4 < constraints.minSoulTime) return null;
         // Reject decks that already violate a bug rule, before enumerating the
         // NaviCust program space for them. The support bug is skipped while the
         // support glitch option can still neutralize it through an added program.
@@ -196,9 +307,23 @@ export function searchBuilds(options: ExhaustiveOptions): SearchProgress & { com
             const cardBugs = allowSupportBugGlitch
                 ? { ...emptyAnalysis, activeBugs: emptyAnalysis.activeBugs.filter(bug => bug.bugType !== "support") }
                 : emptyAnalysis;
-            if (!isSolutionAcceptable(cardBugs, policy, forbidden, deckRules, allowSupportBugGlitch)) return;
+            if (!isSolutionAcceptable(cardBugs, policy, forbidden, deckRules, allowSupportBugGlitch)) return null;
         }
 
+        return deck;
+    }
+
+    function searchDeck(modCards: string[], additions: number): void {
+        if (stopped()) return;
+        options.onSearchWork?.("candidate");
+        const key = JSON.stringify(modCards);
+        let deck = prepared.get(key);
+        if (deck === undefined) {
+            deck = prepareDeck(modCards);
+            if (prepared.size < 1024) prepared.set(key, deck);
+        }
+        if (!deck) return;
+        const activeDeck = deck;
         const requirements = [...problem.requirements];
         const added: number[] = [];
         function visit(start: number, occupied: number, remaining: number): void {
@@ -208,10 +333,10 @@ export function searchBuilds(options: ExhaustiveOptions): SearchProgress & { com
             if (data.gameId !== "bn3" && new Set(requirements.map(r => data.parts[r.partIndex].color)).size > 6) return;
             options.onSearchWork?.("candidate");
             const ids = requirements.map(r => data.partMetas[r.partIndex].id);
-            const stats = computeBuildStats(data.gameId, ids, modCards, problem.baseHp ?? 1000);
+            const stats = computeBuildStats(data.gameId, ids, modCards, problem.baseHp ?? 1000, activeDeck);
             const missing = (constraints?.requiredAbilities ?? []).filter(ab => !stats.abilities.includes(ab));
             // An ability absent from every remaining part cannot appear later.
-            if (missing.some(ab => deck.disabledAbilities.includes(ab) || !candidates.slice(start).some(i =>
+            if (missing.some(ab => activeDeck.disabledAbilities.includes(ab) || !candidates.slice(start).some(i =>
                 getPartEffect(data.gameId, data.partMetas[i].id)?.abilities?.includes(ab)))) return;
 
             // Geometric impossibility is monotone. Minimum bug levels are not:
@@ -221,14 +346,15 @@ export function searchBuilds(options: ExhaustiveOptions): SearchProgress & { com
             if (solve(data.parts, geometric, grid, problem.spinnableColors, stopped, false, options.onSearchWork ? () => options.onSearchWork!("placement") : undefined, true, preferOffLineGeo)[Symbol.iterator]().next().done) return;
             progress.checkedBuilds++;
             if (remaining === 0 && missing.length === 0) {
-                const searchReqs = requirementsUnderPolicy(data, requirements, policy, forbidden, constraints?.bugRules, modCards, allowSupportBugGlitch);
+                const searchReqs = requirementsUnderPolicy(data, requirements, policy, forbidden, constraints?.bugRules, modCards, allowSupportBugGlitch, activeDeck);
                 const preferOffLine = buildPreferOffLineReqs(data, searchReqs, constraints?.requiredAbilities);
                 for (const solution of solve(data.parts, searchReqs, grid, problem.spinnableColors, stopped, false, options.onSearchWork ? () => options.onSearchWork!("placement") : undefined, true, preferOffLine)) {
                     if (stopped()) return;
+                    const cells = placeAll(data.parts, requirements, solution, grid);
                     const placedStats = computePlacedBuildStats(data.gameId, data.partMetas, requirements,
-                        placeAll(data.parts, requirements, solution, grid), grid, modCards, problem.baseHp ?? 1000);
+                        cells, grid, modCards, problem.baseHp ?? 1000, activeDeck);
                     const analysis = analyzeSolutionBugs(data.gameId, data.partMetas, requirements,
-                        placeAll(data.parts, requirements, solution, grid), grid, "en", modCards);
+                        cells, grid, "en", modCards, activeDeck);
                     if (!isSolutionAcceptable(analysis, policy, forbidden, constraints?.bugRules,
                             constraints?.allowSupportBugGlitch) ||
                         !doesBuildSatisfyConstraints(placedStats, analysis, constraints, data.gameId)) continue;
@@ -276,7 +402,7 @@ export function searchBuilds(options: ExhaustiveOptions): SearchProgress & { com
     for (let size = 0; size <= maxAdded + maxCards && !stopped(); size++) {
         for (let cardCount = Math.max(0, size - maxAdded); cardCount <= Math.min(size, maxCards) && !stopped(); cardCount++) {
             const additions = size - cardCount;
-            const decks: Iterable<string[]> = autoCards ? enumerateCardDecks(cards, data.gameId, cardCount, stopped) :
+            const decks: Iterable<string[]> = cardSearch ? enumeratePreparedDecks(cardSearch, cardCount, stopped) :
                 [data.gameId === "bn3" || modCardMode === "none" ? [] : problem.modCards ?? []];
             for (const modCards of decks) {
                 if (stopped()) break;

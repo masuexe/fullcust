@@ -301,6 +301,11 @@ export const translations = {
         ja: "すべて外す",
         zh: "清空改造卡",
     },
+    duplicateModCard: {
+        en: "BN6 allows each card number only once. Remove the duplicate to continue.",
+        ja: "EXE6では同じ番号のカードを複数装備できません。重複したカードを外してください。",
+        zh: "EXE6 同一卡号只能装备一次，请移除重复的改造卡。",
+    },
     capacityExceeded: {
         en: "Capacity exceeded 80 MB limit",
         ja: "容量制限 (80 MB) を超えています",

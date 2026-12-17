@@ -2,7 +2,7 @@ import { bugMatchesRule, getBugRule, getCardBugType } from "./panel-effects";
 import type { Data } from "./game-data";
 import { isPartCompatible } from "./compatibility";
 import {
-    analyzeSolutionBugs,
+    analyzeSolutionBugs, applyBn6Buster,
     computeBuildStats, computePlacedBuildStats,
     findPartIndexByAbility,
     getEffectiveInBattleBugs,
@@ -22,8 +22,8 @@ import {
 import {
     getModCards,
     getModCard,
-    computeDeckStats,
-    repairsBugType,
+    computeDeckStats, DeckStats, isDeckLegal,
+    repairsBugType, isBn6HitStatus,
     ModCard,
 } from "./modcards";
 import { BODY_ELEMENTS, GAUGE_VALUES, BUSTER_STATS, BusterStat, getBusterMinimums, getMaxAllowedBugLevel, BugPolicy, BugTolerance, BuildConstraints, DEFAULT_BUG_POLICY, Problem, makeGridSettings } from "./problem";
@@ -305,11 +305,16 @@ export function busterMinimumsPossible(options: OptimizeOptions): boolean {
     const limits = getBusterStatLimits(data.gameId);
     if (modCardMode !== "auto" || data.gameId === "bn3") {
         const cards = modCardMode === "keep" && data.gameId !== "bn3" ? problem.modCards ?? [] : [];
-        const deck = computeDeckStats(cards, data.gameId);
-        const attackCap = (data.gameId === "bn6" && cards.length > 0) || (data.gameId === "bn5" && deck.stats.attackMult > 1) ? 10 : 5;
-        limits.attack = Math.max(1, Math.min(attackCap, 5 * deck.stats.attackMult + deck.stats.attack));
-        limits.rapid = Math.max(1, Math.min(5, 5 + deck.stats.rapid));
-        limits.charge = Math.max(1, Math.min(5, 5 + deck.stats.charge));
+        if (data.gameId === "bn6") {
+            limits.attack = 5;
+            for (const id of cards) applyBn6Buster(limits, getModCard(id, "bn6")?.stats ?? {});
+        } else {
+            const deck = computeDeckStats(cards, data.gameId);
+            const attackCap = data.gameId === "bn5" && deck.stats.attackMult > 1 ? 10 : 5;
+            limits.attack = Math.max(1, Math.min(attackCap, 5 * deck.stats.attackMult + deck.stats.attack));
+            limits.rapid = Math.max(1, Math.min(5, 5 + deck.stats.rapid));
+            limits.charge = Math.max(1, Math.min(5, 5 + deck.stats.charge));
+        }
     }
     return BUSTER_STATS.every(stat => (minimums[stat] ?? 1) <= limits[stat]);
 }
@@ -978,6 +983,11 @@ export function optimizeModCards(options: ModCardOptimizeOptions): string[] {
         }
     }
 
+    // Several locks can select the same supplier. Preserve its last write.
+    if (gameId === "bn6") {
+        const unique = locked.filter((id, i) => locked.lastIndexOf(id) === i);
+        locked.splice(0, locked.length, ...unique);
+    }
     const lockedSet = new Set(locked);
     const lockedSoulTime = gameId === "bn5" ? (computeDeckStats(locked, "bn5").stats.soulTime ?? 0) : 0;
     const lockedMb = gameId === "bn5" ? computeDeckStats(locked, "bn5").totalMb : 0;
@@ -1202,14 +1212,15 @@ export function requirementsUnderPolicy(
     forbiddenBugs: string[],
     bugRules?: Partial<Record<string, BugTolerance>>,
     modCards: string[] = [],
-    allowSupportBugGlitch?: boolean
+    allowSupportBugGlitch?: boolean,
+    preparedDeck?: DeckStats
 ): Requirement[] {
     // BugStop can absorb other parts' placement bugs. Judge those layouts as a whole.
     if (requirements.some(r => getPartEffect(data.gameId, data.partMetas[r.partIndex].id)?.abilities?.includes("bugStop"))) {
         return requirements;
     }
 
-    const deck = modCards.length > 0 ? computeDeckStats(modCards, data.gameId) : undefined;
+    const deck = modCards.length > 0 ? preparedDeck ?? computeDeckStats(modCards, data.gameId) : undefined;
     const isBn5Or6 = data.gameId === "bn5" || data.gameId === "bn6";
     const cardBugTypes = isBn5Or6 && deck
         ? deck.activeBugs.map(entry => {
@@ -1224,6 +1235,7 @@ export function requirementsUnderPolicy(
 
     const isOverwrittenByCard = (norm: string): boolean => {
         if (!isBn5Or6 || cardBugTypes.length === 0) return false;
+        if (data.gameId === "bn6" && isBn6HitStatus(norm)) return cardBugTypes.some(isBn6HitStatus);
         if (norm === "buster") return cardBugTypes.includes("buster") || cardBugTypes.includes("busterCharge");
         if (norm === "status") return cardBugTypes.includes("status");
         if (norm === "panelCrack") return cardBugTypes.some(t => t.startsWith("panel"));
@@ -1406,17 +1418,19 @@ function runNaviCustBeamSearch(
 ): SearchNode | null {
     const shouldStop = () => Date.now() - startTime >= timeoutMs;
     const activeRules = bugRules ?? policy.customRules;
+    const deck = computeDeckStats(modCards, data.gameId);
+    if (!isDeckLegal(deck)) return null;
     const findPlacement = (requirements: Requirement[]) => {
         onSearchWork?.("candidate");
-        const searchReqs = requirementsUnderPolicy(data, requirements, policy, forbiddenBugs, bugRules, modCards, allowSupportBugGlitch);
+        const searchReqs = requirementsUnderPolicy(data, requirements, policy, forbiddenBugs, bugRules, modCards, allowSupportBugGlitch, deck);
         const preferOffLine = buildPreferOffLineReqs(data, searchReqs, requiredAbilities);
         for (const solution of solve(data.parts, searchReqs, gridSettings, spinnableColors, shouldStop, true, onSearchWork ? () => onSearchWork("placement") : undefined, true, preferOffLine)) {
             if (shouldStop()) break;
             const occ = placeAll(data.parts, requirements, solution, gridSettings);
-            const analysis = analyzeSolutionBugs(data.gameId, data.partMetas, requirements, occ, gridSettings, "en", modCards);
+            const analysis = analyzeSolutionBugs(data.gameId, data.partMetas, requirements, occ, gridSettings, "en", modCards, deck);
             if (isSolutionAcceptable(analysis, policy, forbiddenBugs, bugRules, allowSupportBugGlitch)) {
                 return { solution, analysis, stats: computePlacedBuildStats(data.gameId, data.partMetas, requirements,
-                    occ, gridSettings, modCards, baseHp) };
+                    occ, gridSettings, modCards, baseHp, deck) };
             }
         }
         return null;
@@ -1821,6 +1835,7 @@ export function optimizeBuild(options: OptimizeOptions): OptimizeResult | null {
         }
 
         const deck = computeDeckStats(modCards, data.gameId);
+        if (!isDeckLegal(deck)) return null;
         if (!isSpecialMoveAllowed(deck.bPwrAtk, constraints)) return null;
         if (!isBLeftAllowed(deck.bLeft, constraints)) return null;
         if (!isBButtonAllowed(deck.bButton, constraints)) return null;
@@ -1937,6 +1952,8 @@ export function* solveForDisplay(options: PolicySolveOptions): Iterable<Solution
         spinnableColors,
         shouldStop = () => false,
     } = options;
+    const deck = computeDeckStats(options.modCards ?? [], data.gameId);
+    if (!isDeckLegal(deck)) return;
     const hasActivePolicy = Boolean(options.constraints) ||
         Boolean(options.bugPolicy && options.bugPolicy.type !== "no_bugs");
     if (!hasActivePolicy) {
@@ -1958,7 +1975,8 @@ export function* solveForDisplay(options: PolicySolveOptions): Iterable<Solution
         constraints?.forbiddenBugs ?? [],
         constraints?.bugRules,
         cards,
-        constraints?.allowSupportBugGlitch
+        constraints?.allowSupportBugGlitch,
+        deck
     );
 
     let tightenedChanged = false;
@@ -1991,7 +2009,8 @@ export function* solveForDisplay(options: PolicySolveOptions): Iterable<Solution
             data.gameId,
             requirements.map(r => data.partMetas[r.partIndex].id),
             cards,
-            baseHp
+            baseHp,
+            deck
         );
         const minimums = getBusterMinimums(constraints);
         const achievableBuster = Object.fromEntries(
@@ -2022,14 +2041,14 @@ export function* solveForDisplay(options: PolicySolveOptions): Iterable<Solution
         for (const solution of solve(data.parts, searchReqs, gridSettings, spinnableColors, shouldStop, true, undefined, true, preferOffLine)) {
             if (shouldStop()) return;
             const cells = placeAll(data.parts, requirements, solution, gridSettings);
-            const analysis = analyzeSolutionBugs(data.gameId, data.partMetas, requirements, cells, gridSettings, "en", cards);
+            const analysis = analyzeSolutionBugs(data.gameId, data.partMetas, requirements, cells, gridSettings, "en", cards, deck);
             if (!isSolutionAcceptable(analysis, policy, constraints?.forbiddenBugs, constraints?.bugRules,
                     constraints?.allowSupportBugGlitch)) {
                 continue;
             }
             if (effectiveConstraints) {
                 const stats = computePlacedBuildStats(data.gameId, data.partMetas, requirements,
-                    cells, gridSettings, cards, baseHp);
+                    cells, gridSettings, cards, baseHp, deck);
                 if (!doesBuildSatisfyConstraints(stats, analysis, effectiveConstraints, data.gameId)) {
                     continue;
                 }

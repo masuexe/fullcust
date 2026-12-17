@@ -96,7 +96,10 @@ test("targeted repairs never erase unrelated HP or on-hit bugs", () => {
     assert.equal(repairsBugType("Battle HP Bug", "damageHp"), false);
     assert.equal(repairsBugType("Status Bug", "damageConfusion"), false);
     const customRepair = computeDeckStats(["137-A027", "137-B025", "137-B005", "137-A019"], "bn6");
-    assert.deepEqual(customRepair.activeBugs.map(entry => entry.bug.type).sort(), ["damageConfusion", "damageHp"]);
+    // Cragger and BombCorn write the same hit-status slot. Flashy repairs only entry damage.
+    assert.deepEqual(customRepair.activeBugs.map(entry => entry.bug.type), ["damageConfusion"]);
+    const reversed = computeDeckStats(["137-B025", "137-A027", "137-B005", "137-A019"], "bn6");
+    assert.deepEqual(reversed.activeBugs.map(entry => entry.bug.type), ["damageHp"]);
     const battleRepair = computeDeckStats(["137-A027", "137-A021", "137-A029"], "bn6");
     assert.deepEqual(battleRepair.activeBugs.map(entry => entry.bug.type).sort(), ["customDamage", "damageHp"]);
     const laterEntry = computeDeckStats(["137-A019", "137-B005"], "bn6");
@@ -117,11 +120,12 @@ test("later cards set the final same-type HP tier and repairs apply before a car
     assert.match(buster[0].bug.description.en, /blank shots are repaired/);
 });
 
-test("approved BWiki Custom HP tiers remain distinct from external level interpretations", () => {
-    for (const [id, level] of [["137-A014", 3], ["137-A042", 3], ["137-B017", 3], ["137-B038", 1], ["137-C009", 3]]) {
+test("JP EXE6 Custom HP tiers follow patch-cards Appendix A and the battle-flow timer", () => {
+    for (const [id, level] of [["137-A014", 2], ["137-A042", 2], ["137-B017", 1], ["137-B038", 1], ["137-C009", 2]]) {
         const bug = getModCard(id, "bn6").bugs.find(b => b.type === "customHp");
         assert.equal(bug.level, level);
         assert.ok(bug.name.en.includes(`LV${level}`));
+        assert.ok(bug.description.en.includes(level === 1 ? "40 frames" : "30 frames"));
     }
 });
 
@@ -157,7 +161,7 @@ test("BugStop never hides the newly separated card bugs", () => {
     const analysis = analyzeSolutionBugs("bn6", metas, [{ partIndex: 0 }], cells, grid, "en", cards);
     assert.ok(analysis.bugStopActive);
     const effective = getEffectiveInBattleBugs(analysis);
-    assert.deepEqual(effective.map(b => b.bugType).sort(), ["customDamage", "damageConfusion", "damageHp"]);
+    assert.deepEqual(effective.map(b => b.bugType).sort(), ["customDamage", "damageConfusion"]);
     assert.ok(effective.every(b => b.isModCardBug && b.sourceCardName && b.mechanics));
     assert.equal(isSolutionAcceptable(analysis, { type: "no_bugs" }), false);
 });
@@ -378,7 +382,7 @@ test("optimizer-options exposes bug levels, localized level descriptions, and no
 
     assert.deepEqual(getOptimizerBugLevels(bn6, false, "battleHp"), [1, 2, 3]);
     assert.deepEqual(getOptimizerBugLevels(bn6, true, "battleHp"), [1, 2, 3, 4, 5, 6, 7]);
-    assert.deepEqual(getOptimizerBugLevels(bn6, true, "customHp"), [1, 3]);
+    assert.deepEqual(getOptimizerBugLevels(bn6, true, "customHp"), [1, 2]);
     assert.deepEqual(getOptimizerBugLevels(bn6, true, "busterCharge"), []);
     assert.deepEqual(getOptimizerBugLevels(bn6, false, "panelCrack"), [1, 2, 3]);
     assert.deepEqual(getOptimizerBugLevels(bn6, false, "status"), [1, 2]);
@@ -388,7 +392,7 @@ test("optimizer-options exposes bug levels, localized level descriptions, and no
 
     assert.match(getBugLevelDescription("bn6", "battleHp", 7, "en"), /10 frames/);
     assert.match(getBugLevelDescription("bn5", "battleHp", 4, "en"), /25 frames/);
-    assert.match(getBugLevelDescription("bn6", "customHp", 3, "en"), /10 frames/);
+    assert.match(getBugLevelDescription("bn6", "customHp", 2, "en"), /30 frames/);
     assert.ok(getBugLevelDescription("bn6", "status", 2, "ja"));
     assert.ok(getBugLevelDescription("bn4", "status", 1, "zh"));
 
@@ -406,7 +410,7 @@ test("optimizer-options exposes bug levels, localized level descriptions, and no
         bugRules: { customHp: "allowed_lv2", status: "allowed_lv2" },
     }, true);
     assert.deepEqual(clampedCards, {
-        bugRules: { customHp: "allowed_lv1", status: "allowed" },
+        bugRules: { customHp: "allowed", status: "allowed" },
     });
 });
 

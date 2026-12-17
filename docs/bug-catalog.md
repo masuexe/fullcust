@@ -1,6 +1,6 @@
 # Bug catalog audit
 
-The October 2026 audit checks the existing BN3–6 NC mappings and BN4–6 card catalog against the configurable bug list. BN5/6 card bug and repair categories were checked against N1GPedia and BWiki. These are the approved references for card effects; TREZ is not used. Positive and negative columns are read separately, and notes can identify a beneficial effect as a bug. Attack effects that inflict a bug on the opponent are not self-inflicted bugs.
+The October 2026 audit checks the existing BN3–6 NC mappings and BN4–6 card catalog against the configurable bug list. BN5/6 card bug and repair categories were checked against N1GPedia and BWiki. For later corrections, verified ROM behavior takes precedence for the matching game and edition. Positive and negative columns are read separately, and notes can identify a beneficial effect as a bug. Attack effects that inflict a bug on the opponent are not self-inflicted bugs.
 
 ## Separate effects
 
@@ -43,13 +43,15 @@ The UI also exposes previously modeled NC categories that had no tolerance row: 
 
 Terrain changes retain their existing `movePanel` field and now also participate in `panel` bug rules. TopMan (`137-B043`) repairs earlier Buster Blank (`buster`) bugs before recording its own `busterCharge` effect, so its 12.5% accidental ChargeShot (0% blanks) is preserved and configurable independently of blank-shot `buster` bugs.
 
-BWiki lists Custom HP Lv3 for Number (`137-A014`), JapanMan (`137-A042`), Totem (`137-B017`), and Gregar (`137-C009`), and Lv1 for NapalmMan (`137-B038`). The Lv3 records are retained, and NapalmMan is corrected to Lv1. Unverified frame intervals or BN5 damage amounts are not inferred from other sources.
+BWiki lists Custom HP Lv3 for Number (`137-A014`), JapanMan (`137-A042`), Totem (`137-B017`), and Gregar (`137-C009`), and Lv1 for NapalmMan (`137-B038`). The [JP EXE6 card table, Appendix A](https://github.com/masuexe/rockmanexe-reverse/blob/main/docs/exe6/engine/patch-cards.md) and [battle timer at 0x080102AC](https://github.com/masuexe/rockmanexe-reverse/blob/main/docs/exe6/engine/battle-flow.md#L748-L752) give Lv2 (1 HP per 30 frames) for Number, JapanMan and Gregar, and Lv1 (1 HP per 40 frames) for Totem and NapalmMan. Fullcust uses these ROM levels for BN6.
 
 ## Repairs and loading order
 
 NC and card analysis share `repairsBugType`. Custom Damage repair only clears entry damage, Custom HP repair only clears menu drain, and Battle HP repair does not silently clear the separate damage-triggered HP effect. Damage Bug repair targets the on-hit family rather than every effect with the word “damage.” Status repair does not clear on-hit confusion.
 
 Repairs affect earlier card effects, then the current card's own effects are applied. BN5/6 retain the later card for the same recorded bug type. BN4 retains its existing separate loading path. BugStop continues to neutralize NC placement bugs, while card bugs remain subject to their own rules. The BugStop first-solution preference tests NC restrictions rather than being triggered solely by card-only restrictions.
+
+JP EXE6 applies each written slot once to the NC result after reading all cards (patch-cards §2.1). A final zero in a drain slot repairs it. A later positive Battle HP write supersedes a repair and adds to the original NC drain level. On-hit confusion and damage-triggered HP drain share slot `+0x1F` (NaviStats `+0x16`). The last card to write it overrides both earlier cards and the NC on-hit effect. Continuous Battle HP drain has its own slot.
 
 ## Evidence and limits
 

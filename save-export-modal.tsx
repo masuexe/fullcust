@@ -1,5 +1,6 @@
 import React from "react";
 import type { Data } from "./game-data";
+import { bn6CardMatchesVariant } from "./modcards";
 import type { Problem } from "./problem";
 import type { Solution } from "./solver";
 import type { Lang } from "./i18n";
@@ -32,8 +33,9 @@ export function SaveExportModal({
     lang,
 }: SaveExportModalProps) {
     const availableEditions = React.useMemo(() => {
-        return SAVE_EDITIONS.filter(e => e.gameId === data.gameId);
-    }, [data.gameId]);
+        return SAVE_EDITIONS.filter(e => e.gameId === data.gameId &&
+            (e.gameId !== "bn6" || (problem.modCards ?? []).every(id => bn6CardMatchesVariant(id, e.variant))));
+    }, [data.gameId, problem.modCards]);
 
     const [selectedEditionId, setSelectedEditionId] = React.useState<string>(
         availableEditions[0]?.id || ""

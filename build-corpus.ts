@@ -5,7 +5,7 @@ import bn6Seeds from "./data/bn6-build-seeds.json";
 import { colorCompatibility } from "./compatibility";
 import { analyzeSolutionBugs, computePlacedBuildStats, isSolutionAcceptable } from "./effects";
 import { compareBuildStats, doesBuildSatisfyConstraints, OptimizeOptions, OptimizeResult, occupiedBuildCells, removeRedundantAbilityParts, shouldLockSolidOnCommandLine, countNcPlacementBugLoad } from "./optimizer";
-import { computeDeckStats } from "./modcards";
+import { computeDeckStats, isDeckLegal } from "./modcards";
 import { DEFAULT_BUG_POLICY, makeGridSettings } from "./problem";
 import { isSolutionGeometryValid, placeAll, Requirement, Solution } from "./solver";
 
@@ -44,7 +44,7 @@ export function findKnownBuild(options: OptimizeOptions & {
         options.onSearchWork?.("candidate");
         if (modCardMode === "none" && seed.cards.length) continue;
         if (modCardMode === "keep" && JSON.stringify(seed.cards) !== JSON.stringify(problem.modCards ?? [])) continue;
-        if (computeDeckStats(seed.cards, data.gameId).isOverCapacity) continue;
+        if (!isDeckLegal(computeDeckStats(seed.cards, data.gameId))) continue;
         const indices = seed.parts.map(([id, color]) => data.partMetas.findIndex(meta => meta.id === id && data.colors[meta.color] === color));
         if (indices.some(i => i < 0) || problem.requirements.length > indices.length) continue;
         const placements: Solution = seed.parts.map(([, , x, y, rotation, compressed]) => ({ loc: { position: { x, y }, rotation }, compressed }));

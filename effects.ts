@@ -1,6 +1,6 @@
 import { bugMatchesRule, getBugRule, getCardBugType } from "./panel-effects";
 import { getPartName, Lang } from "./i18n";
-import { computeDeckStats, getCardDisplayName, getModCard, ModCardBug, repairsBugType } from "./modcards";
+import { computeDeckStats, DeckStats, ModCardStats, isBn6HitStatus, getCardDisplayName, getModCard, ModCardBug, repairsBugType } from "./modcards";
 import { BusterStat, BugPolicy, BugTolerance, DEFAULT_BUG_POLICY, ChipRecoveryMinimum, getMaxAllowedBugLevel } from "./problem";
 import type { GridSettings, Requirement } from "./solver";
 
@@ -293,6 +293,15 @@ export function getBusterStatLimits(gameId: string): Record<BusterStat, number> 
     return { attack: gameId === "bn5" || gameId === "bn6" ? 10 : 5, rapid: 5, charge: 5 };
 }
 
+// JP EXE6 patch-cards §2.1. Each write clamps immediately. Fullcust
+// exposes one-based buster levels, while the game stores them from zero.
+export function applyBn6Buster(levels: Record<BusterStat, number>, stats: ModCardStats) {
+    levels.attack = Math.max(1, Math.min(10, levels.attack + (stats.attack ?? 0)));
+    if (stats.attackMult) levels.attack = Math.min(10, levels.attack * stats.attackMult);
+    levels.rapid = Math.max(1, Math.min(5, levels.rapid + (stats.rapid ?? 0)));
+    levels.charge = Math.max(1, Math.min(5, levels.charge + (stats.charge ?? 0)));
+}
+
 /** Program effects require command-line contact. Bug analysis still uses every installed part. */
 export function getActivePartIds(
     partMetas: { id: number; isSolid: boolean }[],
@@ -318,16 +327,18 @@ export function computePlacedBuildStats(
     cells: (number | null)[],
     grid: GridSettings,
     modCardIds?: string[],
-    baseHp: number = 1000
+    baseHp: number = 1000,
+    preparedDeck?: DeckStats
 ): BuildStats {
-    return computeBuildStats(gameId, getActivePartIds(partMetas, requirements, cells, grid), modCardIds, baseHp);
+    return computeBuildStats(gameId, getActivePartIds(partMetas, requirements, cells, grid), modCardIds, baseHp, preparedDeck);
 }
 
 export function computeBuildStats(
     gameId: string,
     partIds: number[],
     modCardIds?: string[],
-    baseHp: number = 1000
+    baseHp: number = 1000,
+    preparedDeck?: DeckStats
 ): BuildStats {
     let hp = 0;
     let attackBonus = 0;
@@ -402,7 +413,7 @@ export function computeBuildStats(
     let attackLimit = 5;
 
     if ((gameId === "bn4" || gameId === "bn5" || gameId === "bn6") && modCardIds && modCardIds.length > 0) {
-        const deck = computeDeckStats(modCardIds, gameId);
+        const deck = preparedDeck ?? computeDeckStats(modCardIds, gameId);
         const panel = deck.activeBugs.find(entry => entry.bug.type === "panel");
         if ((gameId === "bn6" || gameId === "bn5") && panel) {
             modPanelEffect = getCardBugType(panel.sourceCardId, "panel", deck.movePanel);
@@ -423,15 +434,31 @@ export function computeBuildStats(
         hp += deck.stats.hp;
         hpPercent = deck.stats.hpPercent;
 
-        if (deck.stats.attackMult > 1) {
-            baseAttack *= deck.stats.attackMult;
+        if (gameId === "bn6") {
+            const buster = { attack: baseAttack, rapid: baseRapid, charge: baseCharge };
+            for (const id of modCardIds) {
+                const s = getModCard(id, gameId)?.stats;
+                if (!s) continue;
+                applyBn6Buster(buster, s);
+                if (s.hp) runningHp = Math.max(1, Math.min(9999, runningHp + s.hp));
+                if (s.hpPercent) {
+                    runningHp = Math.max(1, Math.min(9999, Math.trunc(runningHp * (100 + s.hpPercent) / 100)));
+                }
+                if (s.custom) customBonus = Math.max(2, Math.min(8, 5 + customBonus + s.custom)) - 5;
+                if (s.megaFolder) megaFolderBonus = Math.max(1, Math.min(10, 5 + megaFolderBonus + s.megaFolder)) - 5;
+                if (s.gigaFolder) gigaFolderBonus = Math.max(1, Math.min(10, 1 + gigaFolderBonus + s.gigaFolder)) - 1;
+            }
+            baseAttack = buster.attack;
+            baseRapid = buster.rapid;
+            baseCharge = buster.charge;
+        } else {
+            baseAttack = baseAttack * deck.stats.attackMult + deck.stats.attack;
+            baseRapid += deck.stats.rapid;
+            baseCharge += deck.stats.charge;
+            customBonus += deck.stats.custom;
+            megaFolderBonus += deck.stats.megaFolder;
+            gigaFolderBonus += deck.stats.gigaFolder;
         }
-        baseAttack += deck.stats.attack;
-        baseRapid += deck.stats.rapid;
-        baseCharge += deck.stats.charge;
-        customBonus += deck.stats.custom;
-        megaFolderBonus += deck.stats.megaFolder;
-        gigaFolderBonus += deck.stats.gigaFolder;
         if (deck.stats.soulTime) soulTimeBonus += deck.stats.soulTime;
 
         for (const ab of deck.activeAbilities) {
@@ -485,7 +512,7 @@ export function computeBuildStats(
         }
     }
 
-    if ((gameId === "bn4" || gameId === "bn5" || gameId === "bn6") && modCardIds && modCardIds.length > 0) {
+    if ((gameId === "bn4" || gameId === "bn5") && modCardIds && modCardIds.length > 0) {
         for (const cid of modCardIds) {
             const card = getModCard(cid, gameId);
             if (!card) continue;
@@ -1791,14 +1818,14 @@ export const GAME_BUG_DEFINITIONS: Record<string, Record<string, BugDefinition>>
             },
             levels: {
                 1: {
-                    en: "HP drains while the Custom Screen is open (Lv1).",
-                    ja: "カスタム画面でチップ選択中、HPが徐々に減少します（Lv1）。",
-                    zh: "在改装界面选卡时持续少量扣减 HP（Lv1）。",
+                    en: "Drains 1 HP every 40 frames while in the Custom Screen.",
+                    ja: "カスタム画面で40フレーム毎にHPが1減少します。",
+                    zh: "在改装视窗中每 40 帧扣减 1 HP。",
                 },
-                3: {
-                    en: "Drains 1 HP every 10 frames while in the Custom Screen.",
-                    ja: "カスタム画面でチップ選択中、10フレーム毎にHPが1減少します。",
-                    zh: "在改装界面选卡时每 10 帧流失 1 HP。",
+                2: {
+                    en: "Drains 1 HP every 30 frames while in the Custom Screen.",
+                    ja: "カスタム画面で30フレーム毎にHPが1減少します。",
+                    zh: "在改装视窗中每 30 帧扣减 1 HP。",
                 },
             },
         },
@@ -2910,7 +2937,8 @@ export function analyzeSolutionBugs(
     cells: (number | null)[],
     gridSettings: GridSettings,
     lang: Lang,
-    modCardIds?: string[]
+    modCardIds?: string[],
+    preparedDeck?: DeckStats
 ): SolutionBugAnalysis {
     const ncols = gridSettings.width;
     const nrows = gridSettings.height;
@@ -3132,7 +3160,7 @@ export function analyzeSolutionBugs(
     let repairedBugsNotice: string[] | undefined;
 
     if ((gameId === "bn4" || gameId === "bn5" || gameId === "bn6") && modCardIds && modCardIds.length > 0) {
-        const deck = computeDeckStats(modCardIds, gameId);
+        const deck = preparedDeck ?? computeDeckStats(modCardIds, gameId);
         repairedBugsNotice = deck.repairedBugs;
 
         // If card has Repair, remove corresponding NaviCust active bugs
@@ -3223,6 +3251,7 @@ export function getEffectiveInBattleBugs(analysis: SolutionBugAnalysis, allowSup
             const cardBattleHp = cardBugs.find(b => b.bugType === "battleHp");
             const ncBattleHp = ncBugs.find(b => b.bugType === "battleHp");
             const hasCardBuster = cardBugs.some(b => b.bugType === "buster" || b.bugType === "busterCharge");
+            const hasCardHitStatus = analysis.gameId === "bn6" && cardBugs.some(b => isBn6HitStatus(b.bugType));
             const hasCardStatus = cardBugs.some(b => b.bugType === "status");
             const hasCardPanel = cardBugs.some(b => b.bugType.startsWith("panel"));
             const hasCardCustomDamage = cardBugs.some(b => b.bugType === "customDamage");
@@ -3245,6 +3274,7 @@ export function getEffectiveInBattleBugs(analysis: SolutionBugAnalysis, allowSup
                         });
                         continue;
                     }
+                    if (hasCardHitStatus && isBn6HitStatus(b.bugType)) continue;
                     if (hasCardBuster && b.bugType === "buster") continue;
                     if (hasCardStatus && (b.bugType === "status" || b.bugType === "colorStatus")) continue;
                     if (hasCardPanel && (b.bugType === "panelCrack" || b.bugType === "panel")) continue;

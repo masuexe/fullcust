@@ -89,7 +89,7 @@ import {
 } from "./effects";
 import {
     BN6_MOD_CARDS,
-    computeDeckStats,
+    computeDeckStats, hasDuplicateBn6Card,
     getCardDisplayName,
     getModCard,
     ModCard,
@@ -844,8 +844,9 @@ function ModCardManager({
         return computeBuildStats(data.gameId, partIds, problem.modCards, problem.baseHp ?? 1000).abilities;
     }, [data, problem.requirements, problem.modCards, problem.baseHp, deck.activeAbilities]);
 
+    const alreadyInstalled = (cid: string) => gameId === "bn6" && hasDuplicateBn6Card([...cardIds, cid]);
     const handleAddCard = (cid: string) => {
-        if (!cid) return;
+        if (!cid || alreadyInstalled(cid)) return;
         const newCard = getModCard(cid, gameId);
         if (isBn4 && newCard?.slot) {
             const filtered = cardIds.filter(id => {
@@ -905,7 +906,7 @@ function ModCardManager({
         });
     };
 
-    const isOver = isBn4 ? (deck.hasSlotConflict || cardIds.length > 5) : deck.totalMb > 80;
+    const isOver = deck.isOverCapacity;
     const percentUsed = isBn4 ? Math.min(100, Math.round((cardIds.length / 5) * 100)) : Math.min(100, Math.round((deck.totalMb / 80) * 100));
     const cardPrefix = (c: ModCard) => (isBn4 ? `[${c.slot || "Slot"}]` : `[${c.mb} MB]`);
 
@@ -970,6 +971,7 @@ function ModCardManager({
                         </div>
 
                         {/* Equipped Cards List */}
+                        {deck.hasDuplicateCard && <div className="alert alert-danger">{t("duplicateModCard", lang)}</div>}
                         {cardIds.length === 0 ? (
                             <div className="text-center text-muted py-2 small border rounded mb-2 bg-body-tertiary">
                                 {t("noCardsEquipped", lang)}
@@ -1250,7 +1252,7 @@ function ModCardManager({
                                 <button
                                     type="button"
                                     className="btn btn-primary"
-                                    disabled={!selectedCardToAdd}
+                                    disabled={!selectedCardToAdd || alreadyInstalled(selectedCardToAdd)}
                                     onClick={() => handleAddCard(selectedCardToAdd)}
                                 >
                                     {t("addModCard", lang)}
@@ -1279,6 +1281,7 @@ function ModCardManager({
                                                 </span>
                                             ))}
                                         </div>
+                                        {alreadyInstalled(card.id) && <div className="mt-2 text-warning">{t("duplicateModCard", lang)}</div>}
                                         {existingSameSlotCard ? (
                                             <div className="alert alert-info py-1 px-2 mt-2 mb-0 small" style={{ fontSize: "0.75rem" }}>
                                                 ℹ️ {lang === "zh"
@@ -3714,7 +3717,10 @@ function App() {
     }, [data, problem]);
 
     const compatibility = data && problem ? colorCompatibility(data, problem) : null;
-    const compatibilityError = compatibility ? compatibility.error : null;
+    const deck = data && problem?.modCards?.length ? computeDeckStats(problem.modCards, data.gameId) : null;
+    const compatibilityError = compatibility?.error ?? (deck?.hasDuplicateCard
+        ? t("duplicateModCard", lang)
+        : deck?.isOverCapacity ? t(data?.gameId === "bn4" ? "bn4SlotLimit" : "capacityExceeded", lang) : null);
 
     return (
         <LangContext.Provider value={{ lang, setLang }}>

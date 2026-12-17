@@ -127,7 +127,7 @@ test("getOptimizerBugLevels and getOptimizerModeConstraints across BN3/BN4/BN5/B
     assert.deepEqual(getOptimizerBugLevels(bn4, true, "battleHp"), [1, 2, 3]);
     assert.deepEqual(getOptimizerBugLevels(bn5, true, "battleHp"), [1, 2, 3, 4]);
     assert.deepEqual(getOptimizerBugLevels(bn6, true, "battleHp"), [1, 2, 3, 4, 5, 6, 7]);
-    assert.deepEqual(getOptimizerBugLevels(bn6, true, "customHp"), [1, 3]);
+    assert.deepEqual(getOptimizerBugLevels(bn6, true, "customHp"), [1, 2]);
     assert.deepEqual(getOptimizerBugLevels(bn6, true, "busterCharge"), []);
 
     assert.ok(getBugLevelDescription("bn6", "battleHp", 7, "en")?.includes("10 frames"));
@@ -147,12 +147,12 @@ test("getOptimizerBugLevels and getOptimizerModeConstraints across BN3/BN4/BN5/B
     // Clamping in card mode when allowed_lvN exceeds or falls between discrete levels
     const cardClamped = getOptimizerModeConstraints(bn6, {
         bugRules: {
-            customHp: "allowed_lv2", // discrete [1, 3] -> clamps down to allowed_lv1
+            customHp: "allowed_lv2", // the highest reachable EXE6 tier
             buster: "allowed_lv3",   // max level is 3 -> normalizes to "allowed"
         },
     }, true);
     assert.deepEqual(cardClamped.bugRules, {
-        customHp: "allowed_lv1",
+        customHp: "allowed",
         buster: "allowed",
     });
 

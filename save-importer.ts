@@ -1,7 +1,7 @@
 import type { Data } from "./game-data";
 import { emptyProblem, Problem } from "./problem";
 import { applySaveMask, computeRawChecksum } from "./save-exporter";
-import { getModCards, computeDeckStats } from "./modcards";
+import { bn6CardMatchesVariant, getModCards, computeDeckStats } from "./modcards";
 import { isSolutionGeometryValid, placeAll, Requirement, Solution } from "./solver";
 
 export interface ReadSaveResult {
@@ -121,14 +121,19 @@ export function readBn6Save(bytes: Uint8Array, data: Data): ReadSaveResult {
     const cardCount = raw[0x65f0];
     if (cardCount > 32) throw new Error("Unsupported patch card count");
     const cards = [];
+    const installed = new Set<number>();
+    let installedMb = 0;
     for (let i = 0; i < cardCount; i++) {
         const number = raw[0x6620 + i];
-        if (number & 0x80) continue; // Stored cards can be switched off.
-        const card = getModCards("bn6").find(c => c.cardNo === number);
+        const cardNo = number & 0x7f;
+        if (installed.has(cardNo)) throw new Error("Duplicate BN6 patch card");
+        installed.add(cardNo);
+        const card = getModCards("bn6").find(c => c.cardNo === cardNo && bn6CardMatchesVariant(c.id, variant));
         if (!card) throw new Error("Unknown BN6 patch card");
-        cards.push(card.id);
+        installedMb += card.mb;
+        if (installedMb > 80) throw new Error("Patch cards exceed 80 MB");
+        if (!(number & 0x80)) cards.push(card.id); // Switched-off cards still occupy memory.
     }
-    if (computeDeckStats(cards, "bn6").isOverCapacity) throw new Error("Patch cards exceed 80 MB");
     // Tango may canonicalize JP offsets; accept only an offset set whose records
     // reproduce the stored grid exactly, rather than guessing from a filename.
     for (const jp of header.endsWith("JP") ? [true, false] : [false]) {

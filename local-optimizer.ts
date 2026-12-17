@@ -1,7 +1,7 @@
 import { colorCompatibility } from "./compatibility";
 import { analyzeSolutionBugs, BuildStats, computeBuildStats, computePlacedBuildStats, getPartEffect, isSolutionAcceptable } from "./effects";
 import { findFeasibleBuild } from "./feasible-optimizer";
-import { computeDeckStats, getModCard, getModCards } from "./modcards";
+import { computeDeckStats, isDeckLegal, getModCard, getModCards } from "./modcards";
 import { doesBuildSatisfyConstraints, compareBuildStats, haveSameBuildEffects, occupiedBuildCells, OptimizeOptions, OptimizeResult, optimizeBuild, removeRedundantAbilityParts, countNcPlacementBugLoad } from "./optimizer";
 import { getCardBugType } from "./panel-effects";
 import { BUSTER_STATS, getBusterMinimums, DEFAULT_BUG_POLICY, makeGridSettings } from "./problem";
@@ -43,6 +43,9 @@ export function improveBuildLocally(options: LocalOptions): OptimizeResult {
     const { data, problem, initialBest, shouldStop, onImprove,
         constraints = problem.constraints, policy = problem.bugPolicy ?? DEFAULT_BUG_POLICY,
         target = "max_hp", modCardMode = "keep" } = options;
+    if (!isDeckLegal(computeDeckStats(initialBest.problem.modCards ?? [], data.gameId))) {
+        throw new Error("Local search needs a legal initial deck");
+    }
     if (shouldStop()) return initialBest;
     let best = removeRedundantAbilityParts(options, initialBest);
     let bestCells = occupiedBuildCells(data, best);
@@ -60,7 +63,7 @@ export function improveBuildLocally(options: LocalOptions): OptimizeResult {
     const accept = (candidate: OptimizeResult) => {
         const result = removeRedundantAbilityParts(options, candidate);
         const deck = computeDeckStats(result.problem.modCards ?? [], data.gameId);
-        if (deck.isOverCapacity || deck.hasSlotConflict || colorCompatibility(data, result.problem).error ||
+        if (!isDeckLegal(deck) || colorCompatibility(data, result.problem).error ||
             !isSolutionAcceptable(result.analysis, policy, constraints?.forbiddenBugs, constraints?.bugRules,
                 constraints?.allowSupportBugGlitch) ||
             !doesBuildSatisfyConstraints(result.stats, result.analysis, constraints, data.gameId)) return;
@@ -82,9 +85,8 @@ export function improveBuildLocally(options: LocalOptions): OptimizeResult {
     };
     // Changes in card coverage may free automatic NC parts even when the score
     // with the current NC layout does not improve. Explore those repackings too.
-    const supplySignature = (cards: string[]) => {
-        const deck = computeDeckStats(cards, data.gameId);
-        const stats = computeBuildStats(data.gameId, [], cards, problem.baseHp ?? 1000);
+    const supplySignature = (cards: string[], deck = computeDeckStats(cards, data.gameId)) => {
+        const stats = computeBuildStats(data.gameId, [], cards, problem.baseHp ?? 1000, deck);
         return JSON.stringify([
             stats.abilities,
             (constraints?.requiredAbilities ?? []).map(ability => stats.abilities.includes(ability)),
@@ -120,11 +122,11 @@ export function improveBuildLocally(options: LocalOptions): OptimizeResult {
             seen.add(key);
             options.onSearchWork?.("candidate");
             const deck = computeDeckStats(cards, data.gameId);
-            if (deck.isOverCapacity || deck.hasSlotConflict) continue;
+            if (!isDeckLegal(deck)) continue;
             const stats = computePlacedBuildStats(data.gameId, data.partMetas, base.problem.requirements,
-                cells, grid, cards, problem.baseHp ?? 1000);
+                cells, grid, cards, problem.baseHp ?? 1000, deck);
             if (!doesBuildSatisfyConstraints(stats, emptyAnalysis, cardConstraints, data.gameId)) continue;
-            candidates.push({ cards, stats, changesSupply: supplySignature(cards) !== signature });
+            candidates.push({ cards, stats, changesSupply: supplySignature(cards, deck) !== signature });
         }
         candidates.sort((a, b) => compareBuildStats(b.stats, a.stats, target));
         // First evaluate all card moves on the known layout. This is cheap and

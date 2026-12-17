@@ -55,6 +55,20 @@ for (const edition of SAVE_EDITIONS.filter(e => e.gameId === "bn6")) {
     });
 }
 
+test("BN6 saves resolve card 117 by edition and reject incompatible or duplicate cards", () => {
+    const data = dataFor();
+    const { problem, solution } = buildDataToProblem(fixture, data);
+    for (const edition of SAVE_EDITIONS.filter(e => e.gameId === "bn6" && e.romType === "JP")) {
+        const save = modCards => buildGbaSave({ edition, data, problem: { ...problem, modCards }, solution,
+            templateBytes: fs.readFileSync(path.join(__dirname, "../public", edition.rawPath)) });
+        const gregar = "136-D001-G", falzar = "136-D001-F";
+        const cards = [edition.variant === "gregar" ? gregar : falzar];
+        assert.deepEqual(readBn6Save(save(cards), data).problem.modCards, cards);
+        assert.throws(() => save([edition.variant === "gregar" ? falzar : gregar]), /edition/);
+        assert.throws(() => save(["137-A021", "137-A021"]), /distinct/);
+    }
+});
+
 test("import validates geometry and discards cached or modified combat stats", () => {
     const data = dataFor(), edition = SAVE_EDITIONS.find(e => e.id === "bn6_gregar_jp");
     const { problem, solution } = buildDataToProblem(fixture, data);
@@ -67,6 +81,14 @@ test("import validates geometry and discards cached or modified combat stats", (
         applySaveMask(raw, 0x1064);
         return bytes;
     };
+    const switchedOff = cardNo => rewrite(raw => {
+        raw[0x65f0] = 2;
+        raw[0x6620] = 21;
+        raw[0x6621] = cardNo | 0x80;
+    });
+    assert.deepEqual(readBn6Save(switchedOff(1), data).problem.modCards, ["137-A021"]);
+    assert.throws(() => readBn6Save(switchedOff(21), data), /Duplicate/);
+    assert.throws(() => readBn6Save(switchedOff(117), data), /80 MB/);
     const cached = rewrite(raw => { new DataView(raw.buffer, raw.byteOffset).setUint16(0x478c + 0x3e, 2000, true); raw[0x478c + 0x01] = 9; });
     assert.equal(readBn6Save(cached, data).problem.baseHp, 1000);
     const clipped = rewrite(raw => { raw[0x4150 + 3] = 255; });
